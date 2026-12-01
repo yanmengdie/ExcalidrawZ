@@ -54,7 +54,6 @@ struct CollaborationRoomsList: View {
 
 struct CollaborationRoomItemView: View {
     @EnvironmentObject private var fileState: FileState
-    @EnvironmentObject private var collaborationState: CollaborationState
     
     var room: CollaborationFile
 
@@ -83,7 +82,7 @@ struct CollaborationRoomItemView: View {
                 HStack(spacing: 6) {
                     CollaborationFileMenuItems(
                         file: room,
-                        showsJoinAction: false,
+                        usesCardLayout: true,
                         onArchiveFile: triggers.onArchiveFile,
                         onDelete: triggers.onToggleDelete
                     )
@@ -115,6 +114,5 @@ struct CollaborationRoomItemView: View {
                     .frame(width: 6, height: 6)
             }
         }
-        .disabled(collaborationState.userCollaborationInfo.username.isEmpty)
     }
 }

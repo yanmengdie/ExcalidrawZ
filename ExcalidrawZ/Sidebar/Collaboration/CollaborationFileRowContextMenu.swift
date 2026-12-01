@@ -130,27 +130,25 @@ struct CollaborationFileMenuItems: View {
     @EnvironmentObject private var fileState: FileState
 
     var file: CollaborationFile
-    var showsJoinAction = true
+    var usesCardLayout = false
     
     var onArchiveFile: (CollaborationFile) -> Void
     var onDelete: () -> Void
     
     var body: some View {
-        if showsJoinAction {
-            Button {
-                fileState.setActiveFile(.collaborationFile(file))
-            } label: {
-                if #available(macOS 13.0, *) {
-                    Label(
-                        .localizable(.collaborationButtonJoinRoom),
-                        systemSymbol: .doorLeftHandOpen
-                    )
-                } else {
-                    Label(
-                        .localizable(.collaborationButtonJoinRoom),
-                        systemSymbol: .ipadAndArrowForward
-                    )
-                }
+        Button {
+            fileState.setActiveFile(.collaborationFile(file))
+        } label: {
+            if #available(macOS 13.0, *) {
+                Label(
+                    .localizable(.collaborationButtonJoinRoom),
+                    systemSymbol: .doorLeftHandOpen
+                )
+            } else {
+                Label(
+                    .localizable(.collaborationButtonJoinRoom),
+                    systemSymbol: .ipadAndArrowForward
+                )
             }
         }
 
@@ -162,7 +160,7 @@ struct CollaborationFileMenuItems: View {
                     .localizable(.sidebarCollaborationFileRowContextMenuCopyInvitationLink),
                     systemSymbol: .link
                 )
-                .roomCardIconOnly(!showsJoinAction)
+                .roomCardIconOnly(usesCardLayout)
             }
             .help(.localizable(.sidebarCollaborationFileRowContextMenuCopyInvitationLink))
         }
@@ -173,7 +171,7 @@ struct CollaborationFileMenuItems: View {
                 .localizable(.sidebarCollaborationFileRowContextMenuArchive),
                 systemSymbol: .archivebox
             )
-            .roomCardIconOnly(!showsJoinAction)
+            .roomCardIconOnly(usesCardLayout)
         }
         
         .help(.localizable(.sidebarCollaborationFileRowContextMenuArchive))
@@ -190,12 +188,12 @@ struct CollaborationFileMenuItems: View {
                     .localizable(.sidebarCollaborationFileRowContextMenuDisconnect),
                     systemSymbol: .rectanglePortraitAndArrowRight
                 )
-                .roomCardIconOnly(!showsJoinAction)
+                .roomCardIconOnly(usesCardLayout)
             }
             .help(.localizable(.sidebarCollaborationFileRowContextMenuDisconnect))
         }
 
-        if showsJoinAction {
+        if !usesCardLayout {
             Divider()
         }
 

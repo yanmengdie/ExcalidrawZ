@@ -130,7 +130,6 @@ struct NewFileButton: View {
             }
         }
         .help(.localizable(.toolbarButtonCollaborationNewRoom))
-        .disabled(collaborationState.userCollaborationInfo.username.isEmpty)
     }
     
     @State private var isCreatingFile = false

@@ -80,20 +80,8 @@ struct CollaborationHome: View {
                 }
                 
                 VStack(spacing: 10) {
-                    if #available(macOS 13.3, iOS 16.4, *) {
-                        nameField()
-                            .popover(
-                                isPresented: .constant(collaborationState.userCollaborationInfo.username.isEmpty && focusFied != .username),
-                                arrowEdge: .top
-                            ) {
-                                Text(.localizable(.collaborationHomeNameFieldRequiredPopover))
-                                    .padding(10)
-                                    .presentationCompactAdaptation(.popover)
-                            }
-                    } else {
-                        nameField()
-                    }
-                    
+                    nameField()
+
                     Divider()
                     
                     ZStack {
@@ -118,7 +106,6 @@ struct CollaborationHome: View {
                         }
                     }
                     .prominentButtonStyle()
-                    .disabled(collaborationState.userCollaborationInfo.username.isEmpty)
                 }
                 .padding(.horizontal, 80)
             }

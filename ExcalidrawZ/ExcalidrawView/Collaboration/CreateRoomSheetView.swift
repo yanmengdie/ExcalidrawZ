@@ -43,7 +43,8 @@ struct CreateRoomSheetView: View {
 
                 Button {
                     dismiss()
-                    onCreate(name, true)
+                    let title = name.trimmingCharacters(in: .whitespacesAndNewlines)
+                    onCreate(title.isEmpty ? String(localizable: .generalUntitled) : title, true)
                 } label: {
                     Text(.localizable(.generalButtonCreate))
                         .frame(width: 60)

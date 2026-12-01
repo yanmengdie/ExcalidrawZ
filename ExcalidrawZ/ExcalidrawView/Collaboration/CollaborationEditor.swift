@@ -71,12 +71,12 @@ struct CollaborationEditor: View {
                     
                     if newVal == .loaded {
                         showRoomSyncNoticeIfNeeded()
+                        let info = collaborationState.userCollaborationInfo
                         Task {
+                            guard !info.username.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return }
                             do {
                                 try await fileState.excalidrawCollaborationWebCoordinator?
-                                    .setCollaborationInfo(
-                                        collaborationState.userCollaborationInfo
-                                    )
+                                    .setCollaborationInfo(info)
                             } catch {
                                 alertToast(error)
                             }
@@ -84,6 +84,7 @@ struct CollaborationEditor: View {
                     }
                 }
                 .onChange(of: collaborationState.userCollaborationInfo, debounce: 1.0) { newInfo in
+                    guard !newInfo.username.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return }
                     Task {
                         do {
                             try await fileState.excalidrawCollaborationWebCoordinator?.setCollaborationInfo(
