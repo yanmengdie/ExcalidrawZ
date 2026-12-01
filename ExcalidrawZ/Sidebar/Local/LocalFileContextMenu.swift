@@ -226,22 +226,12 @@ struct LocalFileRowMenuItems: View {
 
     var body: some View {
         if containerHorizontalSizeClass != .compact {
-            var isInEditMode: Bool {
 #if os(iOS)
-                editMode?.wrappedValue == .active
-#else
-                false
-#endif
-            }
-            
-            // Open
-            if !isInEditMode,
-               let file = firstFile,
-               fileState.currentActiveFile != .localFile(file) {
+            if editMode?.wrappedValue != .active,
+               let firstFile,
+               fileState.currentActiveFile != .localFile(firstFile) {
                 Button {
-                    if let firstFile {
-                        fileState.setActiveFile(.localFile(firstFile))
-                    }
+                    fileState.setActiveFile(.localFile(firstFile))
                 } label: {
                     Label(
                         .localizable(.generalButtonOpen),
@@ -250,6 +240,7 @@ struct LocalFileRowMenuItems: View {
                 }
                 .disabled(!isSingleFile)
             }
+#endif
             if let firstFile, isSingleFile {
                 Button {
                     collaborationState.createRoomFromFile.send(.localFile(firstFile))
