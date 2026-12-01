@@ -27,6 +27,13 @@ struct ContentViewModern: View {
         ZStack {
             content()
         }
+#if os(macOS)
+        .background {
+            if fileState.currentActiveFile != nil, !fileState.isInCollaborationSpace {
+                NewFileButton(showsControl: false)
+            }
+        }
+#endif
         .watch(value: columnVisibility) { newValue in
             layoutState.isSidebarPresented = newValue != .detailOnly
         }
@@ -86,8 +93,13 @@ struct ContentViewModern: View {
     @ToolbarContentBuilder
     private func sidebarToolbar() -> some ToolbarContent {
         ToolbarItemGroup(placement: .primaryAction) {
-            // create
+#if os(macOS)
+            if fileState.currentActiveFile == nil || fileState.isInCollaborationSpace {
+                NewFileButton(usesFileHomeOpenTransition: fileState.currentActiveGroup != nil)
+            }
+#else
             NewFileButton(usesFileHomeOpenTransition: fileState.currentActiveGroup != nil)
+#endif
         }
         
 #if os(macOS)

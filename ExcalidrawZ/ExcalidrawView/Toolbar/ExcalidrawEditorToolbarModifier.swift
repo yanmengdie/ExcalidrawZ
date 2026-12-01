@@ -669,8 +669,13 @@ struct ExcalidrawEditorToolbarModifier: ViewModifier {
                             )
                 }
             }
+#if os(macOS)
+            .menuIndicator(.hidden)
+            .controlSize(.regular)
+#else
             .labelsHidden()
             .controlSize(.small)
+#endif
             .padding(.trailing, 8)
             .fixedSize()
         }
@@ -681,6 +686,10 @@ struct ExcalidrawEditorToolbarModifier: ViewModifier {
 #if os(iOS)
         Image(systemSymbol: .ellipsis)
             .font(.footnote)
+#else
+        Image(systemSymbol: .chevronDown)
+            .font(.system(size: 14, weight: .semibold))
+            .accessibilityLabel(Text(localizable: .toolbarMoreTools))
 #endif
     }
     

@@ -29,11 +29,14 @@ struct NewFileButton: View {
     
     
     var usesFileHomeOpenTransition: Bool
-    
+    var showsControl: Bool
+
     init(
-        usesFileHomeOpenTransition: Bool = false
+        usesFileHomeOpenTransition: Bool = false,
+        showsControl: Bool = true
     ) {
         self.usesFileHomeOpenTransition = usesFileHomeOpenTransition
+        self.showsControl = showsControl
     }
 
     
@@ -47,7 +50,22 @@ struct NewFileButton: View {
         if fileState.isInCollaborationSpace {
             collaborationNewButton()
         } else {
-            localNewButton()
+            SwiftUI.Group {
+                if showsControl {
+                    localNewButton()
+                } else {
+                    Color.clear.frame(width: 0, height: 0)
+                }
+            }
+            .bindWindow($window)
+            .onReceive(NotificationCenter.default.publisher(for: .shouldHandleNewDraw)) { _ in
+                guard window?.isKeyWindow == true else { return }
+                createNewFile()
+            }
+            .onReceive(NotificationCenter.default.publisher(for: .shouldHandleNewDrawFromClipboard)) { _ in
+                guard window?.isKeyWindow == true else { return }
+                createNewFileFromClipboard()
+            }
         }
     }
 
@@ -83,7 +101,6 @@ struct NewFileButton: View {
             createNewFile()
         }
         .fixedSize()
-        .bindWindow($window)
         .help(.localizable(.generalButtonCreateNewFile))
 #if os(macOS)
         .disabled(isCreatingFile)
@@ -97,18 +114,8 @@ struct NewFileButton: View {
             || fileState.currentActiveGroup == .temporary
             || isCreatingFile)
 #endif
-        .onReceive(NotificationCenter.default.publisher(for: .shouldHandleNewDraw)) { _ in
-            guard window?.isKeyWindow == true else { return }
-            
-            self.createNewFile()
-        }
-        .onReceive(NotificationCenter.default.publisher(for: .shouldHandleNewDrawFromClipboard)) { _ in
-            guard window?.isKeyWindow == true else { return }
-
-            self.createNewFileFromClipboard()
-        }
     }
-    
+
     @ViewBuilder
     private func collaborationNewButton() -> some View {
         Menu {
