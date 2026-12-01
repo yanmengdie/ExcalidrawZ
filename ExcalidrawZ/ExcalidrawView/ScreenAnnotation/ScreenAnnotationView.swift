@@ -182,19 +182,8 @@ struct ScreenAnnotationView: View {
         }
         .sheet(isPresented: $isFilePickerPresented) {
             ExcalidrawFileBrowser { selection in
-                switch selection {
-                    case .file(let file):
-                        saveConfiguration.selectFileDestination(
-                            .libraryFile(
-                                objectID: file.objectID,
-                                name: file.name
-                                    ?? String(localizable: .generalUnknown)
-                            )
-                        )
-                    case .localFile(let url):
-                        saveConfiguration.selectFileDestination(
-                            .localFile(url: url)
-                        )
+                if case .localFile(let url) = selection {
+                    saveConfiguration.selectFileDestination(.localFile(url: url))
                 }
             }
         }

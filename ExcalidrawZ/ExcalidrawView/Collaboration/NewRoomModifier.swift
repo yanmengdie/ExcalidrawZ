@@ -129,7 +129,9 @@ struct NewRoomModifier: ViewModifier {
             .sheet(isPresented: $state.isCreateRoomFromFileSheetPresented) {
                 ExcalidrawFileBrowser { selection in
                     switch selection {
+#if os(iOS)
                         case .file(let file): createRoom(from: .file(file))
+#endif
                         case .localFile(let url): createRoom(from: .localFile(url))
                     }
                 }

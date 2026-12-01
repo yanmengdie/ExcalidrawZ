@@ -17,7 +17,9 @@ struct ExcalidrawFileBrowser: View {
     @StateObject private var fileState = FileState()
     
     enum ActionPayload {
+#if os(iOS)
         case file(File)
+#endif
         case localFile(URL)
     }
     var action: (ActionPayload) async -> Void
@@ -41,11 +43,13 @@ struct ExcalidrawFileBrowser: View {
         .ignoresSafeArea()
 #endif
         .environmentObject(fileState)
+#if os(iOS)
         .onAppear {
             Task {
                 try? await fileState.setToDefaultGroup()
             }
         }
+#endif
     }
     
     @ViewBuilder
@@ -65,6 +69,7 @@ struct ExcalidrawFileBrowser: View {
         VStack(spacing: 0) {
             ScrollView {
                 LazyVGrid(columns: [GridItem(.adaptive(minimum: 100, maximum: 100))], spacing: 0) {
+#if os(iOS)
                     if case .group(let group) = fileState.currentActiveGroup {
                         ExcalidrawFileBrowserContentView(group: group) {
                             if case .file(let file) = fileState.currentActiveFile {
@@ -72,7 +77,9 @@ struct ExcalidrawFileBrowser: View {
                                 dismiss()
                             }
                         }
-                    } else if case .localFolder(let folder) = fileState.currentActiveGroup {
+                    }
+#endif
+                    if case .localFolder(let folder) = fileState.currentActiveGroup {
                         ExcalidrawLocalFileBrowserContentView(folder: folder) {
                             if case .localFile(let file) = fileState.currentActiveFile {
                                 await self.action(.localFile(file))
@@ -104,9 +111,12 @@ struct ExcalidrawFileBrowser: View {
                 .modernButtonStyle(style: .glass, shape: .modern)
                 
                 AsyncButton { @MainActor in
+#if os(iOS)
                     if case .file(let file) = fileState.currentActiveFile {
                         await action(.file(file))
-                    } else if case .localFile(let localFile) = fileState.currentActiveFile {
+                    }
+#endif
+                    if case .localFile(let localFile) = fileState.currentActiveFile {
                         await action(.localFile(localFile))
                     }
                     dismiss()
@@ -122,6 +132,7 @@ struct ExcalidrawFileBrowser: View {
     }
 }
 
+#if os(iOS)
 struct ExcalidrawFileBrowserContentView: View {
     @EnvironmentObject private var fileState: FileState
     
@@ -175,6 +186,7 @@ struct ExcalidrawFileBrowserContentView: View {
     }
 }
 
+#endif
 
 struct ExcalidrawLocalFileBrowserContentView: View {
     @EnvironmentObject private var fileState: FileState

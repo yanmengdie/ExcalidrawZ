@@ -9,6 +9,7 @@ import SwiftUI
 import CoreData
 
 struct ExcalidrawGroupBrowser: View {
+#if os(iOS)
     @EnvironmentObject private var fileState: FileState
 
     @FetchRequest(
@@ -19,13 +20,14 @@ struct ExcalidrawGroupBrowser: View {
         predicate: NSPredicate(format: "parent = nil AND type != 'trash'")
     )
     var groups: FetchedResults<Group>
+#endif
     
     var body: some View {
         ScrollView {
             LazyVStack(spacing: 8) {
                 let spacing: CGFloat = 4
 
-                // Database Groups
+#if os(iOS)
                 VStack(alignment: .leading, spacing: spacing) {
                     Text(.localizable(.sidebarGroupListSectionHeaderMyFiles))
                         .font(.headline)
@@ -36,10 +38,16 @@ struct ExcalidrawGroupBrowser: View {
                     }
                 }
                 
-                // Local Folders
+#endif
+
                 VStack(alignment: .leading, spacing: spacing) {
+#if os(macOS)
+                    Text(.localizable(.sidebarGroupListSectionHeaderMyFiles))
+                        .font(.headline)
+#else
                     Text(.localizable(.sidebarGroupListSectionHeaderLocal))
                         .font(.headline)
+#endif
                     LocalFoldersListView(showFiles: false)
                 }
             }

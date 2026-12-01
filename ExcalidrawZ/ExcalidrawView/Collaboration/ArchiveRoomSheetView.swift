@@ -71,13 +71,24 @@ struct ArchiveRoomSheetView: View {
                         .frame(width: 60)
                 }
                 .modernButtonStyle(style: .glassProminent)
+#if os(macOS)
+                .disabled(!hasLocalArchiveFolder)
+#else
                 .disabled(fileState.currentActiveGroup == nil)
+#endif
             }
             .modernButtonStyle(shape: .capsule)
         }
     }
     
-    private func archiveCollaborationFile()  {
+#if os(macOS)
+    private var hasLocalArchiveFolder: Bool {
+        if case .localFolder = fileState.currentActiveGroup { return true }
+        return false
+    }
+#endif
+
+    private func archiveCollaborationFile() {
         guard let activeGroup = fileState.currentActiveGroup else { return }
         let fileID = file.objectID
 
@@ -86,6 +97,7 @@ struct ArchiveRoomSheetView: View {
                 let result: CollaborationFileRepository.ArchiveTarget
 
                 switch activeGroup {
+#if os(iOS)
                     case .group(let group):
                         let groupID = group.objectID
                         result = try await PersistenceController.shared.collaborationFileRepository.archiveToGroup(
@@ -93,6 +105,8 @@ struct ArchiveRoomSheetView: View {
                             targetGroupObjectID: groupID,
                             delete: false
                         )
+
+#endif
 
                     case .localFolder(let localFolder):
                         let folderID = localFolder.objectID
