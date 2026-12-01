@@ -154,6 +154,18 @@ struct ExcalidrawCanvasView: View {
         ExcalidrawViewRepresentable(nativeInteractionEnabled: interactionEnabled)
 #if os(macOS)
             .frame(maxWidth: .infinity, maxHeight: .infinity)
+            .overlay(alignment: .bottomLeading) {
+                if interactionEnabled, loadingState == .loaded,
+                   let status = excalidrawCore.localCanvasSaveStatus,
+                   status.fileID == file?.id {
+                    localSaveStatusLabel(status.phase)
+                        // Align with the bundled web editor's zoom and undo row.
+                        .frame(height: 36)
+                        .padding(.leading, 240)
+                        .padding(.bottom, 17)
+                        .allowsHitTesting(false)
+                }
+            }
 #endif
             .modifier(MediaItemSyncModifier())
             .modifier(MathImageEditSheetViewModifier(coordinator: excalidrawCore, onError: onError))
@@ -164,6 +176,31 @@ struct ExcalidrawCanvasView: View {
             }
 #endif
     }
+
+#if os(macOS)
+    private func localSaveStatusLabel(_ phase: ExcalidrawCore.LocalCanvasSaveStatus.Phase) -> some View {
+        let title: String
+        let icon: String
+        switch phase {
+            case .saving:
+                title = String(localized: "canvasSaveStatusSaving", defaultValue: "Saving…")
+                icon = "arrow.triangle.2.circlepath"
+            case .saved:
+                title = String(localized: "canvasSaveStatusSaved", defaultValue: "Saved")
+                icon = "checkmark"
+            case .failed:
+                title = String(localized: "canvasSaveStatusFailed", defaultValue: "Save failed")
+                icon = "exclamationmark.triangle"
+        }
+
+        return Label(title, systemImage: icon)
+            .font(.caption)
+            .foregroundStyle(.secondary)
+            .padding(.horizontal, 8)
+            .padding(.vertical, 4)
+            .background(.regularMaterial, in: Capsule())
+    }
+#endif
 
     private var canvasWithDocumentUpdates: some View {
         canvasContent
@@ -191,6 +228,7 @@ struct ExcalidrawCanvasView: View {
                 }
             }
             .watch(value: file?.id) { _ in
+                excalidrawCore.localCanvasSaveStatus = nil
                 handleFileChange(file)
             }
     }

@@ -95,10 +95,15 @@ final class ExcalidrawDocumentSnapshotCoordinator: @unchecked Sendable {
         }
 
         appStateSaver.clear()
-        contentScheduler.recordPendingContentDirtyMetadata(
-            metadata,
-            currentFileID: currentFileID
-        )
+        await MainActor.run {
+            contentScheduler.recordPendingContentDirtyMetadata(
+                metadata,
+                currentFileID: currentFileID
+            )
+            delegate?.snapshotCoordinatorCore?.updateLocalCanvasSaveStatus(
+                .saving, fileID: metadata.currentFileId ?? currentFileID
+            )
+        }
     }
 
     @MainActor
@@ -341,12 +346,19 @@ final class ExcalidrawDocumentSnapshotCoordinator: @unchecked Sendable {
                 snapshotRevision: snapshot.revision,
                 fallbackRevision: expectedRevision
             )
+            await MainActor.run {
+                core.updateLocalCanvasSaveStatus(
+                    contentScheduler.hasPendingDirtySnapshot() ? .saving : .saved,
+                    fileID: expectedFileID
+                )
+            }
             core.logger.debug("Committed background dirty canvas snapshot: \(reason) id=\(expectedFileID)")
             return true
         } catch is CancellationError {
             return false
         } catch {
             core.logger.error("Failed to commit background dirty canvas snapshot \(reason): \(error)")
+            await core.updateLocalCanvasSaveStatus(.failed, fileID: expectedFileID)
             core.publishError(error)
             return false
         }

@@ -48,6 +48,37 @@ class ExcalidrawCore: NSObject, ObservableObject {
     @Published private(set) var selectedElementIDs: [String] = []
     @Published private(set) var contentChangeToken = 0
 
+    struct LocalCanvasSaveStatus: Equatable {
+        enum Phase: Equatable {
+            case saving
+            case saved
+            case failed
+        }
+
+        var fileID: String
+        var phase: Phase
+    }
+
+    @Published var localCanvasSaveStatus: LocalCanvasSaveStatus?
+
+    @MainActor
+    func updateLocalCanvasSaveStatus(_ phase: LocalCanvasSaveStatus.Phase, fileID: String?) {
+        guard let fileID, parent?.type == .normal,
+              let file = parent?.fileState.currentActiveFile, file.id == fileID else { return }
+
+        switch file {
+            case .localFile(let url), .temporaryFile(let url):
+                guard url.pathExtension.lowercased() == "excalidraw" else { return }
+            default:
+                return
+        }
+
+        let status = LocalCanvasSaveStatus(fileID: fileID, phase: phase)
+        if status != localCanvasSaveStatus {
+            localCanvasSaveStatus = status
+        }
+    }
+
     var downloadCache: [String : Data] = [:]
     var downloads: [URLRequest : URL] = [:]
     
