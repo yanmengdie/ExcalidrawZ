@@ -213,6 +213,9 @@ struct ExcalidrawCanvasView: View {
                 if state == .loaded {
                     applyAllSettings()
                     applyNativeViewportInsets()
+                    if type == .collaboration {
+                        Task { await syncCanvasPrefsFromWeb() }
+                    }
                 }
             }
     }
@@ -250,7 +253,6 @@ struct ExcalidrawCanvasView: View {
             case .normal:
                 exportState.excalidrawWebCoordinator = excalidrawCore
                 fileState.excalidrawWebCoordinator = excalidrawCore
-                canvasPreferencesState.coordinator = excalidrawCore
             case .collaboration:
                 exportState.excalidrawCollaborationWebCoordinator = excalidrawCore
                 fileState.excalidrawCollaborationWebCoordinator = excalidrawCore
@@ -262,6 +264,10 @@ struct ExcalidrawCanvasView: View {
     private func updateToolStateCoordinatorBinding(isEnabled: Bool) {
         if isEnabled {
             toolState.excalidrawWebCoordinator = excalidrawCore
+            if canvasPreferencesState.coordinator !== excalidrawCore {
+                canvasPreferencesState.coordinator = excalidrawCore
+                Task { await syncCanvasPrefsFromWeb() }
+            }
             if type == .collaboration {
                 exportState.excalidrawCollaborationWebCoordinator = excalidrawCore
                 fileState.excalidrawCollaborationWebCoordinator = excalidrawCore
@@ -273,6 +279,9 @@ struct ExcalidrawCanvasView: View {
 
     @MainActor
     private func clearToolStateCoordinatorBindingIfNeeded() {
+        if canvasPreferencesState.coordinator === excalidrawCore {
+            canvasPreferencesState.coordinator = nil
+        }
         if toolState.excalidrawWebCoordinator === excalidrawCore {
             toolState.excalidrawWebCoordinator = nil
         }
@@ -409,8 +418,11 @@ struct ExcalidrawCanvasView: View {
 
     /// Pull the active file's canvas preferences and reconcile our Swift mirror.
     /// Called after each canvas load so a file switch can't leave stale prefs in the UI.
+    @MainActor
     private func syncCanvasPrefsFromWeb() async {
-        guard let snapshot = try? await excalidrawCore.fetchCanvasPreferences() else {
+        guard canvasPreferencesState.coordinator === excalidrawCore,
+              let snapshot = try? await excalidrawCore.fetchCanvasPreferences(),
+              canvasPreferencesState.coordinator === excalidrawCore else {
             return
         }
         canvasPreferencesState.apply(snapshot)

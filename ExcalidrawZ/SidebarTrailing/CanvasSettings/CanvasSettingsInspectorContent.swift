@@ -173,11 +173,13 @@ struct CanvasSettingsInspectorContent: View {
                 shortcut: "⌥Z",
                 isOn: $canvasPrefs.zenModeEnabled
             )
+#if os(iOS)
             toggleRow(
                 String(localizable: .canvasPreferencesViewModeTitle),
                 shortcut: "⌥R",
                 isOn: $canvasPrefs.viewModeEnabled
             )
+#endif
             toggleRow(
                 String(localizable: .canvasPreferencesStatesTitle),
                 shortcut: "⌥/",

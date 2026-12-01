@@ -23,6 +23,9 @@ struct ExcalidrawToolbar: View {
     @EnvironmentObject var fileState: FileState
     @EnvironmentObject var toolState: ToolState
     @EnvironmentObject var layoutState: LayoutState
+#if os(macOS)
+    @EnvironmentObject private var canvasPreferences: CanvasPreferencesState
+#endif
 
     var body: some View {
         if fileState.currentActiveFile != nil {
@@ -114,8 +117,14 @@ struct ExcalidrawToolbar: View {
 #endif
             }
         }
-        
+#if os(macOS)
+        .disabled(canvasPreferences.viewModeEnabled)
+#endif
+
         moreTools()
+#if os(macOS)
+            .disabled(canvasPreferences.viewModeEnabled)
+#endif
 #if os(iOS)
             .excalidrawToolbarSurface(.circle)
 #endif
@@ -124,6 +133,19 @@ struct ExcalidrawToolbar: View {
     
     @ViewBuilder
     private func leadingTollsContent() -> some View {
+#if os(macOS)
+        Button {
+            canvasPreferences.viewModeEnabled.toggle()
+        } label: {
+            Label(
+                String(localized: "canvasReadOnlyMode", defaultValue: "Read-only Mode"),
+                systemSymbol: canvasPreferences.viewModeEnabled ? .lock : .lockOpen
+            )
+            .foregroundStyle(canvasPreferences.viewModeEnabled ? AnyShapeStyle(Color.accentColor) : AnyShapeStyle(HierarchicalShapeStyle.primary))
+        }
+        .disabled(canvasPreferences.coordinator?.isLoading != false)
+        .help(String(localized: "canvasReadOnlyModeHelp", defaultValue: "Prevent accidental edits to this canvas (⌥R)"))
+#else
         Button {
             toolState.toggleToolLock()
         } label: {
@@ -139,6 +161,7 @@ struct ExcalidrawToolbar: View {
             .animation(.default, value: toolState.isToolLocked)
         }
         .help("\(String(localizable: .toolbarButtonLockToolHelp)) - Q")
+#endif
     }
     
     @State private var lastActivatedSecondaryTool: ExcalidrawTool?

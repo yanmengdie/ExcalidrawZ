@@ -182,7 +182,9 @@ extension ExcalidrawCore: WKScriptMessageHandler {
                 case .onCanvasPreferencesChanged(let message):
                     let snapshot = message.data
                     DispatchQueue.main.async {
-                        self.parent?.canvasPreferencesState.apply(snapshot)
+                        guard let preferences = self.parent?.canvasPreferencesState,
+                              preferences.coordinator === self else { return }
+                        preferences.apply(snapshot)
                     }
 
                 case .requestEditMathImage(let message):

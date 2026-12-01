@@ -29613,6 +29613,50 @@
         }
       }
     },
+    "canvasReadOnlyMode": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Read-only Mode"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "只读模式"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "唯讀模式"
+          }
+        }
+      }
+    },
+    "canvasReadOnlyModeHelp": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Prevent accidental edits to this canvas (⌥R)"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "防止误改画布（⌥R）"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "防止誤改畫布（⌥R）"
+          }
+        }
+      }
+    },
     "collaborationButtonCreateNewRoom": {
       "extractionState": "manual",
       "localizations": {
