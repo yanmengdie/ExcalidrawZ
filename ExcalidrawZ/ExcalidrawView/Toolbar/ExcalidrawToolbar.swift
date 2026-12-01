@@ -88,7 +88,6 @@ struct ExcalidrawToolbar: View {
             primaryPickerItems: toolOrder.tools,
             secondaryPickerItems: [],
             toolOrder: toolOrder,
-            size: 16,
             spacing: 2
         )
         .fixedSize(horizontal: true, vertical: false)
@@ -99,7 +98,7 @@ struct ExcalidrawToolbar: View {
                 toolPicker
             }
             .scrollIndicators(.hidden)
-            .frame(height: 32)
+            .fixedSize(horizontal: false, vertical: true)
         }
         .disabled(canvasPreferences.viewModeEnabled)
 #else
