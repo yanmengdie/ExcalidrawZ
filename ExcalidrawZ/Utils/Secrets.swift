@@ -10,7 +10,8 @@ import Foundation
 struct Secrets {
     static let shared = Secrets()
 
-    let collabURL = URL(string: "https://excalidraw.com")!
+    // The collaboration editor needs the ExcalidrawZ JavaScript bridge.
+    let collabURL = URL(string: "https://app-collab.excalidrawz.chocoford.com")!
     let oneDriveClientID: String? = nil
     let googleDriveClientID: String? = nil
 }

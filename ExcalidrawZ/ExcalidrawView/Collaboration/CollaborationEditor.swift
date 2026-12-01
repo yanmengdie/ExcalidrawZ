@@ -181,6 +181,16 @@ struct CollaborationEditor: View {
                 alertToast(error)
             }
         }
+        .task(id: isProgressViewPresented && !loadingState.isError) {
+            guard isProgressViewPresented, !loadingState.isError else { return }
+            do {
+                try await Task.sleep(for: .seconds(20))
+                guard isProgressViewPresented, !loadingState.isError else { return }
+                loadingState = .error(Foundation.URLError(.timedOut))
+            } catch {
+                return
+            }
+        }
         .onDisappear {
             fileState.collaboratingFilesState[file] = nil
             loadingOverlayCoverImage = nil

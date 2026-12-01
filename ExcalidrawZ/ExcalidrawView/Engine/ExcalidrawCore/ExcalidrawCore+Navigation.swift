@@ -75,7 +75,7 @@ extension ExcalidrawCore: WKNavigationDelegate {
                             force: true,
                             validateCurrentParentFile: false
                         )
-                        guard outcome.didLoad else { return }
+                        guard outcome.didLoad else { throw Foundation.URLError(.cannotDecodeContentData) }
                         // open collab mode
                         try await self.openCollabMode()
                     }
