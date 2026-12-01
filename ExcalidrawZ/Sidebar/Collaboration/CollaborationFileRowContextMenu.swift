@@ -130,7 +130,7 @@ struct CollaborationFileMenuItems: View {
     @EnvironmentObject private var fileState: FileState
 
     var file: CollaborationFile
-    var usesCardLayout = false
+    // @Binding var fileToBeArchived: CollaborationFile?
     
     var onArchiveFile: (CollaborationFile) -> Void
     var onDelete: () -> Void
@@ -160,9 +160,7 @@ struct CollaborationFileMenuItems: View {
                     .localizable(.sidebarCollaborationFileRowContextMenuCopyInvitationLink),
                     systemSymbol: .link
                 )
-                .roomCardIconOnly(usesCardLayout)
             }
-            .help(.localizable(.sidebarCollaborationFileRowContextMenuCopyInvitationLink))
         }
         Button {
             onArchiveFile(file)
@@ -171,11 +169,8 @@ struct CollaborationFileMenuItems: View {
                 .localizable(.sidebarCollaborationFileRowContextMenuArchive),
                 systemSymbol: .archivebox
             )
-            .roomCardIconOnly(usesCardLayout)
         }
         
-        .help(.localizable(.sidebarCollaborationFileRowContextMenuArchive))
-
         if fileState.collaboratingFiles.contains(file) {
             Button {
                 fileState.collaboratingFiles.removeAll(where: {$0 == file})
@@ -188,32 +183,15 @@ struct CollaborationFileMenuItems: View {
                     .localizable(.sidebarCollaborationFileRowContextMenuDisconnect),
                     systemSymbol: .rectanglePortraitAndArrowRight
                 )
-                .roomCardIconOnly(usesCardLayout)
             }
-            .help(.localizable(.sidebarCollaborationFileRowContextMenuDisconnect))
         }
 
-        if !usesCardLayout {
-            Divider()
-        }
+        Divider()
 
         Button(role: .destructive) {
             onDelete()
         } label: {
             Label(.localizable(.generalButtonDelete), systemSymbol: .trash)
-        }
-        .help(.localizable(.generalButtonDelete))
-    }
-}
-
-
-private extension View {
-    @ViewBuilder
-    func roomCardIconOnly(_ iconOnly: Bool) -> some View {
-        if iconOnly {
-            labelStyle(.iconOnly)
-        } else {
-            self
         }
     }
 }

@@ -74,32 +74,6 @@ struct CollaborationRoomItemView: View {
     }
     
     var body: some View {
-#if os(macOS)
-        CollaborationFileMenuProvider(file: room) { triggers in
-            VStack(alignment: .leading, spacing: 6) {
-                roomPreview
-
-                HStack(spacing: 6) {
-                    CollaborationFileMenuItems(
-                        file: room,
-                        usesCardLayout: true,
-                        onArchiveFile: triggers.onArchiveFile,
-                        onDelete: triggers.onToggleDelete
-                    )
-                }
-                .buttonStyle(.bordered)
-                .controlSize(.small)
-                .padding(.horizontal, 4)
-                .accessibilityElement(children: .contain)
-                .accessibilityLabel(room.name ?? String(localizable: .generalUntitled))
-            }
-        }
-#else
-        roomPreview
-#endif
-    }
-
-    private var roomPreview: some View {
         FileHomeItemView(file: .collaborationFile(room)) {
             HStack {
                 Text(room.name ?? String(localizable: .generalUntitled))
