@@ -130,29 +130,30 @@ struct CollaborationFileMenuItems: View {
     @EnvironmentObject private var fileState: FileState
 
     var file: CollaborationFile
-    // @Binding var fileToBeArchived: CollaborationFile?
+    var showsJoinAction = true
     
     var onArchiveFile: (CollaborationFile) -> Void
     var onDelete: () -> Void
     
     var body: some View {
-        Button {
-            fileState.setActiveFile(.collaborationFile(file))
-        } label: {
-            if #available(macOS 13.0, *) {
-                Label(
-                    .localizable(.collaborationButtonJoinRoom),
-                    systemSymbol: .doorLeftHandOpen
-                )
-            } else {
-                Label(
-                    .localizable(.collaborationButtonJoinRoom),
-                    systemSymbol: .ipadAndArrowForward
-                )
+        if showsJoinAction {
+            Button {
+                fileState.setActiveFile(.collaborationFile(file))
+            } label: {
+                if #available(macOS 13.0, *) {
+                    Label(
+                        .localizable(.collaborationButtonJoinRoom),
+                        systemSymbol: .doorLeftHandOpen
+                    )
+                } else {
+                    Label(
+                        .localizable(.collaborationButtonJoinRoom),
+                        systemSymbol: .ipadAndArrowForward
+                    )
+                }
             }
         }
-        
-        
+
         if let roomID = file.roomID {
             Button {
                 copyRoomShareLink(roomID: roomID, filename: file.name)
@@ -161,7 +162,9 @@ struct CollaborationFileMenuItems: View {
                     .localizable(.sidebarCollaborationFileRowContextMenuCopyInvitationLink),
                     systemSymbol: .link
                 )
+                .roomCardIconOnly(!showsJoinAction)
             }
+            .help(.localizable(.sidebarCollaborationFileRowContextMenuCopyInvitationLink))
         }
         Button {
             onArchiveFile(file)
@@ -170,8 +173,11 @@ struct CollaborationFileMenuItems: View {
                 .localizable(.sidebarCollaborationFileRowContextMenuArchive),
                 systemSymbol: .archivebox
             )
+            .roomCardIconOnly(!showsJoinAction)
         }
         
+        .help(.localizable(.sidebarCollaborationFileRowContextMenuArchive))
+
         if fileState.collaboratingFiles.contains(file) {
             Button {
                 fileState.collaboratingFiles.removeAll(where: {$0 == file})
@@ -184,15 +190,32 @@ struct CollaborationFileMenuItems: View {
                     .localizable(.sidebarCollaborationFileRowContextMenuDisconnect),
                     systemSymbol: .rectanglePortraitAndArrowRight
                 )
+                .roomCardIconOnly(!showsJoinAction)
             }
+            .help(.localizable(.sidebarCollaborationFileRowContextMenuDisconnect))
         }
 
-        Divider()
+        if showsJoinAction {
+            Divider()
+        }
 
         Button(role: .destructive) {
             onDelete()
         } label: {
             Label(.localizable(.generalButtonDelete), systemSymbol: .trash)
+        }
+        .help(.localizable(.generalButtonDelete))
+    }
+}
+
+
+private extension View {
+    @ViewBuilder
+    func roomCardIconOnly(_ iconOnly: Bool) -> some View {
+        if iconOnly {
+            labelStyle(.iconOnly)
+        } else {
+            self
         }
     }
 }

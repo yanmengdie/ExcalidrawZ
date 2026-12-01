@@ -75,22 +75,44 @@ struct CollaborationRoomItemView: View {
     }
     
     var body: some View {
-        FileHomeItemView(
-            file: .collaborationFile(room)
-        ) {
-            VStack {
-                HStack {
-                    Text(room.name ?? String(localizable: .generalUntitled))
-                        .lineLimit(1)
-                        .font(.headline)
-                    
-                    Spacer()
-                    
-                    Circle()
-                        .fill(stateIndicatorColor)
-                        .shadow(color: stateIndicatorColor, radius: 2)
-                        .frame(width: 6, height: 6)
+#if os(macOS)
+        CollaborationFileMenuProvider(file: room) { triggers in
+            VStack(alignment: .leading, spacing: 6) {
+                roomPreview
+
+                HStack(spacing: 6) {
+                    CollaborationFileMenuItems(
+                        file: room,
+                        showsJoinAction: false,
+                        onArchiveFile: triggers.onArchiveFile,
+                        onDelete: triggers.onToggleDelete
+                    )
                 }
+                .buttonStyle(.bordered)
+                .controlSize(.small)
+                .padding(.horizontal, 4)
+                .accessibilityElement(children: .contain)
+                .accessibilityLabel(room.name ?? String(localizable: .generalUntitled))
+            }
+        }
+#else
+        roomPreview
+#endif
+    }
+
+    private var roomPreview: some View {
+        FileHomeItemView(file: .collaborationFile(room)) {
+            HStack {
+                Text(room.name ?? String(localizable: .generalUntitled))
+                    .lineLimit(1)
+                    .font(.headline)
+
+                Spacer()
+
+                Circle()
+                    .fill(stateIndicatorColor)
+                    .shadow(color: stateIndicatorColor, radius: 2)
+                    .frame(width: 6, height: 6)
             }
         }
         .disabled(collaborationState.userCollaborationInfo.username.isEmpty)
