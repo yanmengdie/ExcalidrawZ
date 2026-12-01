@@ -38,6 +38,25 @@ xcodebuild -project ExcalidrawZ.xcodeproj -scheme ExcalidrawZ -configuration Rel
     DEVELOPMENT_TEAM= PROVISIONING_PROFILE_SPECIFIER= ONLY_ACTIVE_ARCH=YES build
 
 ditto "$derived/Build/Products/Release/ExcalidrawZ.app" "$stage/MyDraw.app"
+# Bilibili's official player needs its own origin to initialize in the iframe.
+python3 - "$stage/MyDraw.app/Contents/Resources/excalidraw-latest/assets" <<'PY'
+import sys
+from pathlib import Path
+
+assets = Path(sys.argv[1])
+original = 'n=VD.has(F_(e,VD)||"");let i="generic"'
+player = r'/^https:\/\/player\.bilibili\.com\/player\.html(?:[?#]|$)/i'
+replacement = f'n=VD.has(F_(e,VD)||"")||{player}.test(e);let i="generic"'
+matches = []
+for path in assets.glob("index-*.js"):
+    source = path.read_text(encoding="utf-8")
+    if original in source:
+        matches.append((path, source))
+if len(matches) != 1 or matches[0][1].count(original) != 1:
+    sys.exit("Could not identify the Excalidraw embed sandbox configuration")
+path, source = matches[0]
+path.write_text(source.replace(original, replacement, 1), encoding="utf-8")
+PY
 # Xcode generates CFBundleName from the internal product name.
 /usr/libexec/PlistBuddy -c 'Set :CFBundleName MyDraw' "$stage/MyDraw.app/Contents/Info.plist"
 codesign --force --sign - --preserve-metadata=entitlements,flags,runtime "$stage/MyDraw.app"
