@@ -55,7 +55,6 @@ public actor FileCoordinator {
     private var ongoingOperations: [URL: Task<Data, Error>] = [:]
 
     private var canvasBaselines: [URL: SHA256.Digest] = [:]
-    private var recovery = CanvasFileRecovery()
 
     func recordCanvasRead(at url: URL, data: Data) {
         guard url.pathExtension.lowercased() == "excalidraw" else { return }
@@ -186,12 +185,12 @@ public actor FileCoordinator {
         let fileExists = FileManager.default.fileExists(atPath: url.path)
         let options: NSFileCoordinator.WritingOptions = fileExists ? .forReplacing : []
         var coordinationError: NSError?
-        var result: Result<Bool, Error>?
+        var result: Result<Void, Error>?
         NSFileCoordinator().coordinate(writingItemAt: url, options: options, error: &coordinationError) { item in
             result = Result {
                 if tracksCanvas && (fileExists || expected != nil) {
                     let existing = try Data(contentsOf: item)
-                    if existing == data { return false }
+                    if existing == data { return }
                     guard !EncryptedContentService.isEncryptedEnvelope(existing) ||
                             EncryptedContentService.isEncryptedEnvelope(data) else {
                         throw CocoaError(.fileWriteNoPermission)
@@ -201,22 +200,15 @@ public actor FileCoordinator {
                     }
                 }
                 try data.write(to: item, options: .atomic)
-                return true
             }
         }
         if let coordinationError {
             throw FileCoordinatorError.coordinationFailed(coordinationError)
         }
         guard let result else { throw CocoaError(.fileWriteUnknown) }
-        do {
-            let changed = try result.get()
-            if tracksCanvas {
-                recordCanvasRead(at: url, data: data)
-                if changed { recovery.writeRecoveryCopies(url: url, data: data) }
-            }
-        } catch {
-            if tracksCanvas { recovery.writeRecoveryCopies(url: url, data: data) }
-            throw error
+        try result.get()
+        if tracksCanvas {
+            recordCanvasRead(at: url, data: data)
         }
     }
 
