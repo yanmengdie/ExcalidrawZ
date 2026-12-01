@@ -148,8 +148,29 @@ final class ExcalidrawDocumentContentSnapshotScheduler: @unchecked Sendable {
         return state
     }
 
+    /// Claims an explicit save with the same lock used by scheduled commits.
+    func beginBoundaryFlush() async -> CommitState? {
+        while !Task.isCancelled {
+            await waitForCommitToFinish()
+            let (isBusy, state) = claimBoundaryFlush()
+            if !isBusy { return state }
+        }
+        return nil
+    }
+
+    private func claimBoundaryFlush() -> (Bool, CommitState?) {
+        lock.lock()
+        defer { lock.unlock() }
+        guard !isCommitInFlight else { return (true, nil) }
+        guard pendingRevision != nil || hasPendingWithoutRevision else { return (false, nil) }
+        commitTask?.cancel()
+        commitTask = nil
+        isCommitInFlight = true
+        return (false, CommitState(expectedFileID: pendingFileID, expectedRevision: pendingRevision))
+    }
+
     func waitForCommitToFinish() async {
-        while true {
+        while !Task.isCancelled {
             guard !commitIsInFlight() else {
                 try? await Task.sleep(nanoseconds: 50_000_000)
                 continue

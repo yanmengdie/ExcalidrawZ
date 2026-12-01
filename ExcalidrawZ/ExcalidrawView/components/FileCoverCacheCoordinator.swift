@@ -1109,7 +1109,9 @@ final class FileCoverCacheCoordinator: ObservableObject {
     private func loadLocalFileForPreview(at url: URL) async throws -> ExcalidrawFile {
         try await LocalFolder.withSecurityScopedAccessToContainingFolder(for: url) {
             try await FileCoordinator.shared.downloadFile(url: url)
-            return try ExcalidrawFile(contentsOf: url)
+            return try await Task.detached(priority: .utility) {
+                try ExcalidrawFile(contentsOf: url)
+            }.value
         }
     }
 

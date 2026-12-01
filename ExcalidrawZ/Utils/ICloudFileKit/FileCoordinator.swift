@@ -7,6 +7,7 @@
 
 import Foundation
 import Logging
+import CryptoKit
 
 /// Safe file access coordinator for local and iCloud Drive files
 ///
@@ -52,6 +53,18 @@ public actor FileCoordinator {
 
     /// Cache of ongoing file operations (for deduplication)
     private var ongoingOperations: [URL: Task<Data, Error>] = [:]
+
+    private var canvasBaselines: [URL: SHA256.Digest] = [:]
+    private var recovery = CanvasFileRecovery()
+
+    func recordCanvasRead(at url: URL, data: Data) {
+        guard url.pathExtension.lowercased() == "excalidraw" else { return }
+        canvasBaselines[url.standardizedFileURL] = SHA256.hash(data: data)
+    }
+
+    func isKnownCanvasVersion(at url: URL, data: Data) -> Bool {
+        canvasBaselines[url.standardizedFileURL] == SHA256.hash(data: data)
+    }
 
     // MARK: - Initialization
 
@@ -166,36 +179,44 @@ public actor FileCoordinator {
     ///   - url: The file URL to write to
     ///   - data: The data to write
     /// - Throws: Error if unable to write file
-    public func coordinatedWrite(url: URL, data: Data) async throws {
-        logger.debug("Writing file: \(url.lastPathComponent) (\(data.count) bytes)")
-
-        return try await withCheckedThrowingContinuation { continuation in
-            var coordinationError: NSError?
-            let coordinator = NSFileCoordinator()
-
-            // Check if file exists to use appropriate coordination option
-            let fileExists = FileManager.default.fileExists(atPath: url.path)
-            let options: NSFileCoordinator.WritingOptions = fileExists ? .forReplacing : []
-
-            coordinator.coordinate(
-                writingItemAt: url,
-                options: options,
-                error: &coordinationError
-            ) { coordinatedURL in
-                do {
-                    try data.write(to: coordinatedURL, options: .atomic)
-                    logger.debug("Successfully wrote file: \(url.lastPathComponent) (fileExists: \(fileExists))")
-                    continuation.resume()
-                } catch {
-                    logger.error("Failed to write file: \(url.lastPathComponent) - \(error)")
-                    continuation.resume(throwing: FileCoordinatorError.writeFailed(error))
+    public func coordinatedWrite(url: URL, data: Data, canvasSave: Bool = false) async throws {
+        let tracksCanvas = canvasSave && url.pathExtension.lowercased() == "excalidraw"
+        let key = url.standardizedFileURL
+        let expected = tracksCanvas ? canvasBaselines[key] : nil
+        let fileExists = FileManager.default.fileExists(atPath: url.path)
+        let options: NSFileCoordinator.WritingOptions = fileExists ? .forReplacing : []
+        var coordinationError: NSError?
+        var result: Result<Bool, Error>?
+        NSFileCoordinator().coordinate(writingItemAt: url, options: options, error: &coordinationError) { item in
+            result = Result {
+                if tracksCanvas && (fileExists || expected != nil) {
+                    let existing = try Data(contentsOf: item)
+                    if existing == data { return false }
+                    guard !EncryptedContentService.isEncryptedEnvelope(existing) ||
+                            EncryptedContentService.isEncryptedEnvelope(data) else {
+                        throw CocoaError(.fileWriteNoPermission)
+                    }
+                    if let expected, SHA256.hash(data: existing) != expected {
+                        throw CanvasFileChangedExternally(url: url)
+                    }
                 }
+                try data.write(to: item, options: .atomic)
+                return true
             }
-
-            if let coordinationError = coordinationError {
-                logger.error("File coordination error: \(coordinationError)")
-                continuation.resume(throwing: FileCoordinatorError.coordinationFailed(coordinationError))
+        }
+        if let coordinationError {
+            throw FileCoordinatorError.coordinationFailed(coordinationError)
+        }
+        guard let result else { throw CocoaError(.fileWriteUnknown) }
+        do {
+            let changed = try result.get()
+            if tracksCanvas {
+                recordCanvasRead(at: url, data: data)
+                if changed { recovery.writeRecoveryCopies(url: url, data: data) }
             }
+        } catch {
+            if tracksCanvas { recovery.writeRecoveryCopies(url: url, data: data) }
+            throw error
         }
     }
 
@@ -467,5 +488,13 @@ public enum FileCoordinatorError: LocalizedError {
         case .coordinationFailed(let error):
             return "File coordination failed: \(error.localizedDescription)"
         }
+    }
+}
+
+
+private struct CanvasFileChangedExternally: LocalizedError {
+    let url: URL
+    var errorDescription: String? {
+        "“\(url.lastPathComponent)” changed outside MyDraw. The disk version was kept. Your edits are still open."
     }
 }

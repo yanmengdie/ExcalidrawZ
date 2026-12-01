@@ -162,8 +162,6 @@ struct InspectorPresentationModifier: ViewModifier {
     @ViewBuilder
     private func inspectorContent() -> some View {
         switch layoutState.activeInspectorTab {
-            case .aiChat:
-                AIChatView()
             case .library:
                 LibraryView(librariesToImport: $librariesToImport)
             case .history:
@@ -176,7 +174,7 @@ struct InspectorPresentationModifier: ViewModifier {
                 SearchInspectorContent()
 #if DEBUG
             case .debug:
-                DebugPanelView()
+                EmptyView()
 #endif
         }
     }
@@ -213,8 +211,6 @@ struct InspectorPresentationModifier: ViewModifier {
 
     private var inspectorTitle: String {
         switch layoutState.activeInspectorTab {
-            case .aiChat:
-                "AI Chat"
             case .library:
                 String(localizable: .librariesTitle)
             case .history:
@@ -336,7 +332,7 @@ struct InspectorPresentationModifier: ViewModifier {
         !floatingInspectorContentHasOwnNavigationStack
 #else
         switch layoutState.activeInspectorTab {
-            case .aiChat, .library, .presentation, .history:
+            case .library, .presentation, .history:
                 true
             default:
                 false

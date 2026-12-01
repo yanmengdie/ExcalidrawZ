@@ -10,6 +10,9 @@ import SwiftyAlert
 import CoreData
 import Logging
 import ChocofordUI
+#if os(macOS)
+import AppKit
+#endif
 
 private let localFileContextMenuLogger = Logger(label: "LocalFileContextMenu")
 
@@ -91,7 +94,6 @@ struct LocalFileMenuProvider: View {
                 
                 // Also update checkpoints
                 updateCheckpoints(oldURL: file, newURL: newURL)
-                rebindAIConversations(oldURL: file, newURL: newURL)
                 
                 localFolderState.itemRenamedPublisher.send(newURL.filePath)
             }
@@ -101,24 +103,6 @@ struct LocalFileMenuProvider: View {
         }
     }
 
-    private func rebindAIConversations(oldURL: URL, newURL: URL) {
-        Task.detached {
-            do {
-                let oldScope = AIConversationFileScope(kind: .localFile, id: oldURL.absoluteString)
-                let newScope = AIConversationFileScope(kind: .localFile, id: newURL.absoluteString)
-                try await PersistenceController.shared.aiConversationRepository.rebindConversations(
-                    from: oldScope,
-                    to: newScope
-                )
-                await AIChatPreferences.shared.rebindFileAccessOverride(
-                    from: oldScope,
-                    to: newScope
-                )
-            } catch {
-                localFileContextMenuLogger.warning("Failed to rebind AI conversations for renamed local file: \(error)")
-            }
-        }
-    }
     
     private func updateCheckpoints(oldURL: URL, newURL: URL) {
         let context = PersistenceController.shared.container.newBackgroundContext()
@@ -191,6 +175,7 @@ struct LocalFileRowMenuItems: View {
     
     @EnvironmentObject var fileState: FileState
     @EnvironmentObject var localFolderState: LocalFolderState
+    @EnvironmentObject private var lockedContentState: LockedContentStateStore
 
     var file: URL?
     var onToggleRename: () -> Void
@@ -237,6 +222,8 @@ struct LocalFileRowMenuItems: View {
         return try? viewContext.fetch(request).first
     }
     
+    @EnvironmentObject private var collaborationState: CollaborationState
+
     var body: some View {
         if containerHorizontalSizeClass != .compact {
             var isInEditMode: Bool {
@@ -262,6 +249,16 @@ struct LocalFileRowMenuItems: View {
                     )
                 }
                 .disabled(!isSingleFile)
+            }
+            if let firstFile, isSingleFile {
+                Button {
+                    collaborationState.createRoomFromFile.send(.localFile(firstFile))
+                } label: {
+                    Label(
+                        .localizable(.collaborationNewRoomConfirmationDialogButtonCreateFromFile),
+                        systemImage: "person.2"
+                    )
+                }
             }
             // Download / Remove download
             if let firstFile, isSingleFile {
@@ -336,14 +333,11 @@ struct LocalFileRowMenuItems: View {
 #endif
         } label: {
             Label(.localizable(.sidebarLocalFileRowContextMenuCopyPath), systemSymbol: .arrowRightDocOnClipboard)
-                .foregroundStyle(.red)
         }
         .disabled(!isSingleFile)
 
         Button {
-            let filesToReveal = Array(files)
-            guard !filesToReveal.isEmpty else { return }
-            NSWorkspace.shared.activateFileViewerSelecting(filesToReveal)
+            revealInFinder()
         } label: {
             Label(
                 .localizable(
@@ -351,8 +345,8 @@ struct LocalFileRowMenuItems: View {
                 ),
                 systemSymbol: .docViewfinder
             )
-            .foregroundStyle(.red)
         }
+        .disabled(files.isEmpty)
 #endif
         Divider()
         
@@ -374,6 +368,73 @@ struct LocalFileRowMenuItems: View {
             .foregroundStyle(.red)
         }
     }
+
+#if os(macOS)
+    /// Resolves each selected local file to its *real* on-disk URL and reveals
+    /// all of them in Finder. A linked folder's `url`/`filePath` is only a
+    /// snapshot: the security-scoped bookmark (resolved by
+    /// `withSecurityScopedURL`) points at the folder's current location, which
+    /// is what Finder needs for iCloud Drive linked folders that were renamed
+    /// or moved.
+    private func revealInFinder() {
+        let filesToReveal = Array(files)
+        guard !filesToReveal.isEmpty else { return }
+
+        func fallbackURLs() -> [URL] {
+            filesToReveal.map { file in
+                shouldShowEnclosingFolder(for: file)
+                    ? file.deletingLastPathComponent()
+                    : file
+            }
+        }
+
+        guard let folder = containingLocalFolder(for: filesToReveal[0]) else {
+            // Temporary files (and any URL not under a linked folder) have no
+            // security-scoped bookmark — reveal their actual URLs as-is.
+            NSWorkspace.shared.activateFileViewerSelecting(fallbackURLs())
+            return
+        }
+
+        do {
+            try folder.withSecurityScopedURL { scopedURL in
+                let snapshotRoot = folder.url
+                    ?? URL(fileURLWithPath: folder.filePath ?? "")
+                let urls: [URL] = filesToReveal.map { file in
+                    // `rebased` only succeeds for files under this folder.
+                    // A cross-folder multi-selection (or an unavailable
+                    // snapshot root) keeps the file's actual URL.
+                    let realURL = file.rebased(from: snapshotRoot, to: scopedURL) ?? file
+                    // Locked files are ciphertext on disk: show the enclosing
+                    // folder instead of selecting the file itself.
+                    return shouldShowEnclosingFolder(for: file)
+                        ? realURL.deletingLastPathComponent()
+                        : realURL
+                }
+                // Invoke NSWorkspace inside the scoped-access closure.
+                NSWorkspace.shared.activateFileViewerSelecting(urls)
+            }
+        } catch {
+            NSWorkspace.shared.activateFileViewerSelecting(fallbackURLs())
+        }
+    }
+
+    private func containingLocalFolder(for file: URL) -> LocalFolder? {
+        let request = NSFetchRequest<LocalFolder>(entityName: "LocalFolder")
+        request.predicate = NSPredicate(
+            format: "filePath == %@",
+            file.deletingLastPathComponent().filePath
+        )
+        request.fetchLimit = 1
+        return try? viewContext.fetch(request).first
+    }
+
+    private func shouldShowEnclosingFolder(for file: URL) -> Bool {
+        guard let state = lockedContentState.previewLockState(for: .localFile(file)) else {
+            return false
+        }
+        return state != .plaintext
+    }
+#endif
     
     
     @ViewBuilder
@@ -502,19 +563,6 @@ struct LocalFileRowMenuItems: View {
                 for file in filesToDelete {
                     try await LocalFolder.withSecurityScopedAccessToContainingFolder(for: file) {
                         _ = try await FileCoordinator.shared.coordinatedTrash(url: file)
-                    }
-                    let scope = AIConversationFileScope(
-                        kind: .localFile,
-                        id: file.absoluteString
-                    )
-                    do {
-                        try await PersistenceController.shared.aiConversationRepository
-                            .deleteConversations(
-                                forFileScope: scope
-                            )
-                        AIChatPreferences.shared.deleteFileAccessOverride(for: scope)
-                    } catch {
-                        localFileContextMenuLogger.warning("Failed to delete AI conversations for local file \(file): \(error)")
                     }
                     await MainActor.run {
                         localFolderState.itemRemovedPublisher.send(file.filePath)

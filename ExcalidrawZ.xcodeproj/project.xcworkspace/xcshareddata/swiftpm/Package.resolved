@@ -1,5 +1,5 @@
 {
-  "originHash" : "15e0c6e03e218d5b82f0a3450bbd26f2211ed930d89ae8aab282ffe3d2dcb96b",
+  "originHash" : "0bb8be921d317a7b527af69d1dd18797def53db1a8bc50297c96d074a2bba000",
   "pins" : [
     {
       "identity" : "alerttoast",
@@ -8,15 +8,6 @@
       "state" : {
         "branch" : "master",
         "revision" : "76a1c1793cd3443001c20c6033beb84453b25d9f"
-      }
-    },
-    {
-      "identity" : "anycodable",
-      "kind" : "remoteSourceControl",
-      "location" : "https://github.com/Flight-School/AnyCodable",
-      "state" : {
-        "revision" : "862808b2070cd908cb04f9aafe7de83d35f81b05",
-        "version" : "0.6.7"
       }
     },
     {
@@ -42,8 +33,7 @@
       "kind" : "remoteSourceControl",
       "location" : "https://github.com/Frizlab/FSEventsWrapper.git",
       "state" : {
-        "revision" : "70bbea4b108221fcabfce8dbced8502831c0ae04",
-        "version" : "2.1.0"
+        "revision" : "e7d663982a32bcf83fc9313c93b66ae5ee9d0edb"
       }
     },
     {
@@ -65,24 +55,6 @@
       }
     },
     {
-      "identity" : "llmcore",
-      "kind" : "remoteSourceControl",
-      "location" : "https://github.com/chocoford/LLMCore.git",
-      "state" : {
-        "branch" : "main",
-        "revision" : "426fdb87d5382d7d4e3fba96f5644c4c0afbfbb7"
-      }
-    },
-    {
-      "identity" : "llmkit",
-      "kind" : "remoteSourceControl",
-      "location" : "https://github.com/chocoford/LLMKit.git",
-      "state" : {
-        "branch" : "dev",
-        "revision" : "99d424bbe6fcf372db36f0545205b3d2d70be159"
-      }
-    },
-    {
       "identity" : "microsoft-authentication-library-for-objc",
       "kind" : "remoteSourceControl",
       "location" : "https://github.com/AzureAD/microsoft-authentication-library-for-objc",
@@ -98,15 +70,6 @@
       "state" : {
         "revision" : "2849f5323265386e200484b0d0f896e73c3411b9",
         "version" : "6.0.1"
-      }
-    },
-    {
-      "identity" : "openai",
-      "kind" : "remoteSourceControl",
-      "location" : "https://github.com/MacPaw/OpenAI.git",
-      "state" : {
-        "branch" : "main",
-        "revision" : "c155b5245243f4984791bbe2db80be509b00854a"
       }
     },
     {
@@ -137,15 +100,6 @@
       }
     },
     {
-      "identity" : "sparkle",
-      "kind" : "remoteSourceControl",
-      "location" : "https://github.com/sparkle-project/Sparkle.git",
-      "state" : {
-        "revision" : "eef1a539a373c1f1a320624b1130fc5de7b2e100",
-        "version" : "2.10.0"
-      }
-    },
-    {
       "identity" : "splitview",
       "kind" : "remoteSourceControl",
       "location" : "https://github.com/stevengharris/SplitView.git",
@@ -164,15 +118,6 @@
       }
     },
     {
-      "identity" : "swift-http-types",
-      "kind" : "remoteSourceControl",
-      "location" : "https://github.com/apple/swift-http-types",
-      "state" : {
-        "revision" : "bff4b6903cdc99dda49649dd52f46c11cfd3ed50",
-        "version" : "1.8.0"
-      }
-    },
-    {
       "identity" : "swift-log",
       "kind" : "remoteSourceControl",
       "location" : "https://github.com/apple/swift-log.git",
@@ -188,15 +133,6 @@
       "state" : {
         "revision" : "5f613358148239d0292c0cef674a3c2314737f9e",
         "version" : "2.4.1"
-      }
-    },
-    {
-      "identity" : "swift-openapi-runtime",
-      "kind" : "remoteSourceControl",
-      "location" : "https://github.com/apple/swift-openapi-runtime",
-      "state" : {
-        "revision" : "62595194f7d5951ef32129b15c0790ef24886867",
-        "version" : "1.12.2"
       }
     },
     {

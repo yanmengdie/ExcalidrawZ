@@ -147,7 +147,6 @@ struct CompactCollaborationHomeView: View {
 
 #Preview {
     CompactCollaborationHomeView()
-        .environmentObject(Store.shared)
         .environmentObject(FileState())
         .environmentObject(CollaborationState())
 }

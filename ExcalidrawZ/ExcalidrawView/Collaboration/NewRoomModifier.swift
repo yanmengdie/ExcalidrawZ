@@ -7,9 +7,12 @@
 
 import SwiftUI
 import CoreData
+import Combine
 import SwiftyAlert
 
 class CollaborationState: ObservableObject {
+    let createRoomFromFile = PassthroughSubject<FileState.ActiveFile, Never>()
+
     @Published var isCreateRoomConfirmationDialogPresented = false
     @Published var isCreateRoomFromFileSheetPresented = false
     @Published var isJoinRoomSheetPresented = false
@@ -32,6 +35,10 @@ struct NewRoomModifier: ViewModifier {
     @Environment(\.alertToast) private var alertToast
     @EnvironmentObject private var fileState: FileState
     @StateObject private var state = CollaborationState()
+    @State private var pendingRoomSource: FileState.ActiveFile?
+    @State private var isRoomNameRequired = false
+    @State private var displayName = ""
+
     
     func body(content: Content) -> some View {
         content
@@ -121,28 +128,32 @@ struct NewRoomModifier: ViewModifier {
             }
             .sheet(isPresented: $state.isCreateRoomFromFileSheetPresented) {
                 ExcalidrawFileBrowser { selection in
-                    Task {
-                        do {
-                            switch selection {
-                                case .file(let file):
-                                    let content = try await file.loadContent()
-                                    var excalidrawFile = try ExcalidrawFile(data: content, id: file.id?.uuidString)
-                                    try await excalidrawFile.syncFiles(context: viewContext)
-                                    createRoom(
-                                        name: file.name ?? String(localizable: .generalUntitled),
-                                        file: excalidrawFile
-                                    )
-                                case .localFile(let url):
-                                    createRoom(
-                                        name: url.deletingPathExtension().lastPathComponent,
-                                        file: try ExcalidrawFile(contentsOf: url)
-                                    )
-                            }
-                        } catch {
-                            alertToast(error)
-                        }
+                    switch selection {
+                        case .file(let file): createRoom(from: .file(file))
+                        case .localFile(let url): createRoom(from: .localFile(url))
                     }
                 }
+            }
+            .onReceive(state.createRoomFromFile) { source in
+                if state.userCollaborationInfo.username.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                    pendingRoomSource = source
+                    displayName = ""
+                    isRoomNameRequired = true
+                } else {
+                    createRoom(from: source)
+                }
+            }
+            .alert("Collaboration Name", isPresented: $isRoomNameRequired) {
+                TextField("Your name", text: $displayName)
+                Button("Create Room") {
+                    let name = displayName.trimmingCharacters(in: .whitespacesAndNewlines)
+                    guard !name.isEmpty, let source = pendingRoomSource else { return }
+                    pendingRoomSource = nil
+                    state.userCollaborationInfo = CollaborationInfo(username: name)
+                    createRoom(from: source)
+                }
+                .disabled(displayName.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+                Button("Cancel", role: .cancel) { pendingRoomSource = nil }
             }
             .sheet(isPresented: $state.isJoinRoomSheetPresented) {
                 JoinRoomSheetView()
@@ -153,6 +164,32 @@ struct NewRoomModifier: ViewModifier {
             .environmentObject(state)
     }
     
+    private func createRoom(from source: FileState.ActiveFile) {
+        Task { @MainActor in
+            guard await fileState.flushPendingCanvasSnapshotBeforeExternalMutation(fileID: source.id) else { return }
+            do {
+                switch source {
+                    case .file(let file):
+                        let content = try await file.loadContent()
+                        var drawing = try ExcalidrawFile(data: content, id: file.id?.uuidString)
+                        try await drawing.syncFiles(context: viewContext)
+                        createRoom(name: file.name ?? String(localizable: .generalUntitled), file: drawing)
+                    case .localFile(let url):
+                        let data = try await FileSyncCoordinator.shared.openFile(url)
+                        let fileID = source.id
+                        let drawing = try await Task.detached(priority: .userInitiated) {
+                            try ExcalidrawFile(data: data, id: fileID)
+                        }.value
+                        createRoom(name: url.deletingPathExtension().lastPathComponent, file: drawing)
+                    default:
+                        break
+                }
+            } catch {
+                alertToast(error)
+            }
+        }
+    }
+
     private func createRoom(name: String, file: ExcalidrawFile = ExcalidrawFile()) {
         Task.detached {
             do {

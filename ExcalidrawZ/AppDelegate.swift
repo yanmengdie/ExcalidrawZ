@@ -22,16 +22,22 @@ import AppKit
 final class ApplicationTerminationCanvasFlushCoordinator {
     static let shared = ApplicationTerminationCanvasFlushCoordinator()
 
-    private weak var fileState: FileState?
+    private let fileStates = NSHashTable<FileState>.weakObjects()
 
     private init() {}
 
     func register(fileState: FileState) {
-        self.fileState = fileState
+        fileStates.add(fileState)
     }
 
-    func flushPendingCanvasSnapshot() async {
-        await fileState?.flushPendingCanvasSnapshotBeforeTermination()
+    func flushPendingCanvasSnapshot() async -> Bool {
+        var allSaved = true
+        for fileState in fileStates.allObjects {
+            if !(await fileState.flushPendingCanvasSnapshotBeforeTermination()) {
+                allSaved = false
+            }
+        }
+        return allSaved
     }
 }
 
@@ -109,11 +115,11 @@ class AppDelegate: NSObject, NSApplicationDelegate {
         scheduleTerminationSheetIfNeeded(for: sender)
         terminationTask = Task { @MainActor [weak self, weak sender] in
             guard let self, let sender else { return }
-            await prepareForApplicationTermination()
+            let didSave = await prepareForApplicationTermination()
             guard !Task.isCancelled, isHandlingApplicationTermination else {
                 return
             }
-            finishTerminationRequest(sender, shouldTerminate: true)
+            finishTerminationRequest(sender, shouldTerminate: didSave)
         }
         return .terminateLater
     }
@@ -177,22 +183,24 @@ class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     @MainActor
-    private func prepareForApplicationTermination() async {
-        guard !Task.isCancelled else { return }
+    private func prepareForApplicationTermination() async -> Bool {
+        guard !Task.isCancelled else { return false }
         updateTerminationStage(.screenAnnotationSaves)
         await ScreenAnnotationSaveTaskManager.shared.waitUntilIdle()
-        guard !Task.isCancelled else { return }
+        guard !Task.isCancelled else { return false }
         updateTerminationStage(.backgroundDocumentOperations)
         await OffscreenExcalidrawEditor.waitForPendingOperations()
-        guard !Task.isCancelled else { return }
+        guard !Task.isCancelled else { return false }
         updateTerminationStage(.currentDrawing)
-        await ApplicationTerminationCanvasFlushCoordinator.shared.flushPendingCanvasSnapshot()
-        guard !Task.isCancelled else { return }
+        guard await ApplicationTerminationCanvasFlushCoordinator.shared.flushPendingCanvasSnapshot()
+        else { return false }
+        guard !Task.isCancelled else { return false }
         updateTerminationStage(.applicationData)
         PersistenceController.shared.save()
-        guard !Task.isCancelled else { return }
+        guard !Task.isCancelled else { return false }
         updateTerminationStage(.backup)
         await backupFilesBeforeTermination()
+        return true
     }
 
     @MainActor

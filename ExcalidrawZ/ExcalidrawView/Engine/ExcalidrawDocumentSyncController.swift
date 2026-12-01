@@ -373,6 +373,10 @@ final class ExcalidrawDocumentSyncController: @unchecked Sendable {
         }
     }
 
+    var hasPendingCanvasContent: Bool {
+        snapshotCoordinator.hasPendingContent
+    }
+
     func flushPendingDirtySnapshot(
         reason: String,
         force: Bool = false,
@@ -387,25 +391,12 @@ final class ExcalidrawDocumentSyncController: @unchecked Sendable {
         )
     }
 
-    @MainActor
-    func flushPendingDirtySnapshotInBackground(
-        reason: String,
-        expectedFileID: String,
-        target: FileState.CapturedCanvasSaveTarget
-    ) async {
-        await snapshotCoordinator.flushPendingDirtySnapshotInBackground(
-            reason: reason,
-            expectedFileID: expectedFileID,
-            target: target
-        )
-    }
-
     func flushPendingDirtySnapshotToCapturedTarget(
         reason: String,
         expectedFileID: String,
         target: FileState.CapturedCanvasSaveTarget,
         forceCurrentAppState: Bool = false
-    ) async {
+    ) async -> Bool {
         await snapshotCoordinator.flushPendingDirtySnapshotToCapturedTarget(
             reason: reason,
             expectedFileID: expectedFileID,

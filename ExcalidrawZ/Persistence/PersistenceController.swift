@@ -11,7 +11,7 @@ import Logging
 
 class PersistenceController {
     static let shared = {
-        let cloudKitEnabled = !UserDefaults.standard.bool(forKey: "DisableCloudSync")
+        let cloudKitEnabled = false
         let stack = PersistenceController(cloudKitEnabled: cloudKitEnabled)
         stack.prepare()
         return stack
@@ -34,9 +34,6 @@ class PersistenceController {
     lazy var groupRepository = GroupRepository()
     lazy var collaborationFileRepository = CollaborationFileRepository()
     lazy var localFolderRepository = LocalFolderRepository()
-    lazy var aiConversationRepository = AIConversationRepository()
-    lazy var aiMessageCheckpointLinkRepository = AIMessageCheckpointLinkRepository()
-    lazy var aiChatAttachmentRepository = AIChatAttachmentRepository()
     lazy var presentationConfigurationRepository = PresentationConfigurationRepository()
     
     /// Init function

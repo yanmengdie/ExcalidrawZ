@@ -71,48 +71,6 @@ extension WhatsNewView {
                                 .symbolRenderingMode(.hierarchical)
                         }
                     }
-                    WhatsNewVersionSection(version: "v2.4.0") {
-                        WhatsNewFeatureRow {
-                            CloudStorageProviderIcon(providerID: .microsoftOneDrive, size: 40)
-                        } content: {
-                            VStack(alignment: .leading, spacing: 4) {
-                                Text(verbatim: "OneDrive")
-                                    .font(.headline)
-                                Text(.localizable(.whatsNewOneDriveDescription))
-                                    .font(.caption)
-                                    .foregroundStyle(.secondary)
-                            }
-                        }
-
-                        WhatsNewFeatureRow {
-                            CloudStorageProviderIcon(providerID: .dropbox, size: 40)
-                        } content: {
-                            VStack(alignment: .leading, spacing: 4) {
-                                Text(verbatim: "Dropbox")
-                                    .font(.headline)
-                                Text(.localizable(.whatsNewDropboxDescription))
-                                    .font(.caption)
-                                    .foregroundStyle(.secondary)
-                            }
-                        }
-
-                        WhatsNewFeatureRow {
-                            CloudStorageProviderIcon(providerID: .webDAV, size: 40)
-                        } content: {
-                            VStack(alignment: .leading, spacing: 4) {
-                                HStack(spacing: 6) {
-                                    Text(verbatim: "WebDAV")
-                                        .font(.headline)
-                                    Text(.localizable(.generalBadgeBeta))
-                                        .font(.caption2.bold())
-                                        .foregroundStyle(.orange)
-                                }
-                                Text(.localizable(.whatsNewWebDAVDescription))
-                                    .font(.caption)
-                                    .foregroundStyle(.secondary)
-                            }
-                        }
-                    }
                     WhatsNewVersionSection(version: "v2.3.0") {
                         WhatsNewFeatureRow(
                             title: .localizable(.paywallFeaturePresentationTitle),
@@ -155,15 +113,6 @@ extension WhatsNewView {
                         }
                     }
                     WhatsNewVersionSection(version: "v2.2.0") {
-                        WhatsNewFeatureRow(
-                            title: .localizable(.whatsNewMCPServicesTitle),
-                            description: .localizable(.whatsNewMCPServicesDescription),
-                        ) {
-                            Image(systemSymbol: .serverRack)
-                                .resizable()
-                                .symbolRenderingMode(.hierarchical)
-                        }
-
                         WhatsNewFeatureRow(
                             title: .localizable(.whatsNewBetterMathToolTitle),
                             description: .localizable(.whatsNewBetterMathToolDescription),

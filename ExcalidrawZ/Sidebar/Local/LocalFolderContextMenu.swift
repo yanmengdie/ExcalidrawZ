@@ -8,6 +8,9 @@
 import SwiftUI
 import SwiftyAlert
 import CoreData
+#if os(macOS)
+import AppKit
+#endif
  
 struct LocalFolderMenuProvider: View {
     @Environment(\.managedObjectContext) private var viewContext
@@ -92,8 +95,8 @@ struct LocalFolderMenuProvider: View {
                         withIntermediateDirectories: false
                     )
                 }
-                try await MainActor.run {
-                    try folder.refreshChildren(context: viewContext)
+                try await LocalFolder.refreshChildrenOffMain(folderID: folder.objectID, context: viewContext)
+                await MainActor.run {
                     localFolderState.objectWillChange.send()
                     localFolderState.refreshFilesPublisher.send()
                 }
@@ -257,19 +260,6 @@ struct LocalFolderMenuItems: View {
             Label(.localizable(.sidebarLocalFolderRowContextMenuAddSubfolder), systemSymbol: .folderBadgePlus)
         }
         
-        SensoryFeedbackButton {
-            try copyEntityURLToClipboard(objectID: folder.objectID)
-            alertToast(
-                .init(
-                    displayMode: .hud,
-                    type: .complete(.green),
-                    title: String(localizable: .exportActionCopied)
-                )
-            )
-        } label: {
-            Label(.localizable(.sidebarLocalFolderRowContextMenuCopyFolderLink), systemSymbol: .link)
-        }
-        
         if let url = self.folder.url {
 #if os(macOS)
             Button {
@@ -277,14 +267,21 @@ struct LocalFolderMenuItems: View {
                 NSPasteboard.general.setString(url.filePath, forType: .string)
             } label: {
                 Label(.localizable(.sidebarLocalFolderRowContextMenuCopyFolderPath), systemSymbol: .arrowRightDocOnClipboard)
-                    .foregroundStyle(.red)
             }
 
             Button {
-                NSWorkspace.shared.activateFileViewerSelecting([url])
+                // Resolve the linked folder's *current* on-disk location from
+                // its security-scoped bookmark. `folder.url` may be a stale
+                // snapshot (e.g. an iCloud Drive folder that was moved).
+                do {
+                    try folder.withSecurityScopedURL { scopedURL in
+                        NSWorkspace.shared.open(scopedURL)
+                    }
+                } catch {
+                    NSWorkspace.shared.open(url)
+                }
             } label: {
                 Label(.localizable(.generalButtonRevealInFinder), systemSymbol: .docViewfinder)
-                    .foregroundStyle(.red)
             }
 #endif
         }

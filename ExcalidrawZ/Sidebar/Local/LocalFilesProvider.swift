@@ -58,6 +58,7 @@ struct LocalFilesProvider<Content: View>: View {
     
     
     @State private var files: [URL] = []
+    @State private var folderReadTask: Task<Void, Never>?
     @State private var updateFlags: [URL : Date] = [:]
     @State private var sortValues: [URL: ExcalidrawFileSortProvider.Values] = [:]
     @State private var didLoadInitialCache = false
@@ -158,85 +159,57 @@ struct LocalFilesProvider<Content: View>: View {
     }
     
     private func getFolderContents() {
-        // wait a liitle
-        DispatchQueue.main.async {
+        folderReadTask?.cancel()
+        let cacheKey = folderCacheKey
+        folderReadTask = Task { @MainActor in
             do {
-                try folder.withSecurityScopedURL { folderURL in
-                    guard let contents = try LocalFolder.materializedDirectoryContents(
-                        at: folderURL,
-                        includingPropertiesForKeys: [
-                            .nameKey,
-                            .contentModificationDateKey,
-                            .creationDateKey,
-                            .ubiquitousItemDownloadingStatusKey,
-                            .isUbiquitousItemKey
-                        ],
-                        options: [.skipsSubdirectoryDescendants]
-                    ) else { return }
-                    var files = contents
-                        .filter({
-                            $0.pathExtension == "excalidraw"
-                            || ($0.pathExtension == "svg" && $0.deletingPathExtension().pathExtension == "excalidraw")
-                            || ($0.pathExtension == "png" && $0.deletingPathExtension().pathExtension == "excalidraw")
-                        })
-                        // Include files even if they are not downloaded (iCloud Drive files)
-                        .filter({ url in
-                            // Check if file exists locally or if it's an iCloud file (even if not downloaded)
-                            if FileManager.default.fileExists(at: url) {
-                                return true
-                            }
-                            
-                            // For iCloud files that are not downloaded, we still want to include them
-                            let resourceValues = try? url.resourceValues(forKeys: [.isUbiquitousItemKey, .ubiquitousItemDownloadingStatusKey])
-                            if let isUbiquitous = resourceValues?.isUbiquitousItem, isUbiquitous {
-                                return true // Include iCloud files regardless of download status
-                            }
-                            
-                            return false
-                        })
-
-                    // File Provider-backed folders may return a URL instance
-                    // that differs from the one used to create and open the
-                    // file even though both identify the same path. Keep the
-                    // active URL as the list identity so sidebar selection,
-                    // cover keys, and editor saves stay attached to one file.
-                    if case .localFile(let activeURL) = fileState.currentActiveFile {
-                        files = files.map { listedURL in
-                            listedURL.hasSameFileSystemPath(as: activeURL)
-                                ? activeURL
-                                : listedURL
+                let rows = try await folder.withSecurityScopedURL { scopedURL async throws in
+                    try await Task.detached(priority: .utility) {
+                        let keys: Set<URLResourceKey> = [
+                            .nameKey, .contentModificationDateKey, .creationDateKey,
+                            .ubiquitousItemDownloadingStatusKey, .isUbiquitousItemKey
+                        ]
+                        guard let contents = try LocalFolder.materializedDirectoryContents(
+                            at: scopedURL, includingPropertiesForKeys: Array(keys),
+                            options: [.skipsSubdirectoryDescendants]
+                        ) else { return nil as [(URL, ExcalidrawFileSortProvider.Values)]? }
+                        return contents.compactMap { url in
+                            let ext = url.pathExtension.lowercased()
+                            guard ext == "excalidraw" ||
+                                    (["svg", "png"].contains(ext) &&
+                                     url.deletingPathExtension().pathExtension.lowercased() == "excalidraw")
+                            else { return nil }
+                            let values = try? url.resourceValues(forKeys: keys)
+                            guard FileManager.default.fileExists(atPath: url.path) ||
+                                    values?.isUbiquitousItem == true else { return nil }
+                            return (url, ExcalidrawFileSortProvider.Values(
+                                name: url.deletingPathExtension().lastPathComponent,
+                                updatedAt: values?.contentModificationDate,
+                                createdAt: values?.creationDate
+                            ))
                         }
-                    }
-                    self.sortValues = Dictionary(
-                        uniqueKeysWithValues: files.map { file in
-                            let values = try? file.resourceValues(
-                                forKeys: [.contentModificationDateKey, .creationDateKey]
-                            )
-                            return (
-                                file,
-                                ExcalidrawFileSortProvider.Values(
-                                    name: file.deletingPathExtension().lastPathComponent,
-                                    updatedAt: values?.contentModificationDate,
-                                    createdAt: values?.creationDate
-                                )
-                            )
-                        }
-                    )
-                    withAnimation {
-                        self.files = files
-                        self.sortFiles(field: self.sortField)
-                        LocalFilesProviderCache.setFiles(self.files, for: folderCacheKey)
-                    }
-                    self.updateFlags = files.map {
-                        [$0 : Date()]
-                    }.merged()
+                    }.value
                 }
+                guard !Task.isCancelled, cacheKey == folderCacheKey, let rows else { return }
+                let activeURL: URL? = if case .localFile(let url) = fileState.currentActiveFile { url } else { nil }
+                let resolved = rows.map { url, values in
+                    if let activeURL, url.hasSameFileSystemPath(as: activeURL) { return (activeURL, values) }
+                    return (url, values)
+                }
+                sortValues = Dictionary(resolved, uniquingKeysWith: { first, _ in first })
+                withAnimation {
+                    files = Array(sortValues.keys)
+                    sortFiles(field: sortField)
+                    LocalFilesProviderCache.setFiles(files, for: cacheKey)
+                }
+                let now = Date()
+                updateFlags = Dictionary(uniqueKeysWithValues: files.map { ($0, now) })
             } catch {
-                alertToast(error)
+                if !Task.isCancelled { alertToast(error) }
             }
         }
     }
-    
+
     private func sortFiles(field: ExcalidrawFileSortField) {
         files = ExcalidrawFileSortProvider.sorted(files, by: field) { file in
             sortValues[file] ?? ExcalidrawFileSortProvider.Values(
@@ -288,28 +261,8 @@ struct LocalFilesProvider<Content: View>: View {
         }
         files.removeAll(where: { $0.filePath == path })
         LocalFilesProviderCache.setFiles(files, for: folderCacheKey)
-        deleteAIConversations(forLocalFileAtPath: path)
     }
 
-    private func deleteAIConversations(forLocalFileAtPath path: String) {
-        let url = URL(fileURLWithPath: path)
-        Task.detached {
-            let scope = AIConversationFileScope(
-                kind: .localFile,
-                id: url.absoluteString
-            )
-            do {
-                try await PersistenceController.shared.aiConversationRepository
-                    .deleteConversations(
-                        forFileScope: scope
-                    )
-                await AIChatPreferences.shared.deleteFileAccessOverride(for: scope)
-            } catch {
-                localFilesProviderLogger.warning("Failed to delete AI conversations for removed local file \(path): \(error)")
-            }
-        }
-    }
-    
     private func handleItemUpdated(path: String) {
         guard let file = self.files.first(where: {$0.filePath == path}) else { return }
         self.updateFlags[file] = Date()

@@ -12,9 +12,6 @@ import ChocofordUI
 import AppKit
 import KeyboardShortcuts
 #endif
-#if os(macOS) && !APP_STORE
-import Sparkle
-#endif
 
 enum FolderStructureStyle: Int {
     case disclosureGroup
@@ -29,12 +26,8 @@ struct GeneralSettingsView: View {
     @Environment(\.colorScheme) var colorScheme
     @Environment(\.containerHorizontalSizeClass) private var containerHorizontalSizeClass
     @Environment(\.alertToast) private var alertToast
-#if os(macOS) && !APP_STORE
-    @EnvironmentObject var updateChecker: UpdateChecker
-#endif
     @EnvironmentObject var appPreference: AppPreference
     
-    @AppStorage("DisableCloudSync") var isICloudDisabled: Bool = false
     
     @AppStorage("FolderStructureStyle") var folderStructStyle: FolderStructureStyle = .disclosureGroup
     
@@ -165,43 +158,7 @@ struct GeneralSettingsView: View {
             }
         }
         
-#if os(macOS) && !APP_STORE
-        Section {
-            Toggle(.localizable(.settingsUpdatesAutoCheckLabel), isOn: $updateChecker.automaticallyChecksForUpdates)
-                .disabled(!updateChecker.canCheckForUpdates)
-        } header: {
-            if #available(macOS 14.0, *) {
-                Text(.localizable(.settingsUpdateHeadline))
-            } else {
-                Text(.localizable(.settingsUpdateHeadline))
-                    .frame(maxWidth: .infinity, alignment: .leading)
-            }
-        } footer: {
-            HStack {
-                Spacer()
-                Button {
-                    updateChecker.updater?.checkForUpdates()
-                } label: {
-                    Text(.localizable(.settingsUpdatesButtonCheck))
-                }
-            }
-        }
-#endif // os(macOS) && !APP_STORE
         
-        Section {
-            Toggle(
-                .localizable(.settingsICloudToggleDisable),
-                isOn: Binding {
-                    FileManager.default.ubiquityIdentityToken == nil ||
-                    isICloudDisabled
-                } set: { disabled in
-                    isICloudDisabled = disabled
-                }
-            )
-            .modifier(ToggleICloudSyncingModifier())
-        } header: {
-            Text(localizable: .settingsICloudTitle)
-        }
         
         Section {} footer: {
             AsyncButton {
@@ -501,9 +458,6 @@ private extension GeneralSettingsView {
 #Preview {
     GeneralSettingsView()
         .environmentObject(AppPreference())
-#if os(macOS) && !APP_STORE
-        .environmentObject(UpdateChecker())
-#endif
 }
 
 

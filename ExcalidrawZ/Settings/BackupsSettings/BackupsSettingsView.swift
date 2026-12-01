@@ -49,6 +49,22 @@ struct BackupsSettingsView: View {
     @State private var route: Route = .dateList
     
     var body: some View {
+        VStack(alignment: .leading) {
+            Button("Show Autosave Recovery in Finder") {
+                guard let folder = CanvasFileRecovery.recoveryRoot else { return }
+                do {
+                    try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+                    NSWorkspace.shared.open(folder)
+                } catch {
+                    alertToast(error)
+                }
+            }
+            .padding([.top, .leading])
+            backupBrowser
+        }
+    }
+
+    private var backupBrowser: some View {
         HStack(spacing: 0) {
             ZStack {
                 switch route {

@@ -255,6 +255,8 @@ struct FileMenuItems: View {
 
     @State private var copySensoryFeedbackFlag = false
     
+    @EnvironmentObject private var collaborationState: CollaborationState
+
     var body: some View {
         if firstFile?.inTrash != true {
             // Open - only for single file
@@ -281,6 +283,13 @@ struct FileMenuItems: View {
                     )
                 }
                 .disabled(!isSingleFile)
+            }
+            if let firstFile, isSingleFile {
+                Button {
+                    collaborationState.createRoomFromFile.send(.file(firstFile))
+                } label: {
+                    Label(.localizable(.collaborationNewRoomConfirmationDialogButtonCreateFromFile), systemImage: "person.2")
+                }
             }
             // Rename - only for single file
             Button {

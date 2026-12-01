@@ -8,15 +8,11 @@
 import SwiftUI
 import ChocofordUI
 import SFSafeSymbols
-#if os(macOS) && !APP_STORE
-import Sparkle
-#endif
 
 struct SettingsView: View {
     @Environment(\.containerHorizontalSizeClass) private var containerHorizontalSizeClass
     @Environment(\.containerVerticalSizeClass) private var containerVerticalSizeClass
     @Environment(\.dismiss) private var dismiss
-    @ObservedObject private var aiChatPreferences = AIChatPreferences.shared
 
     /// App-level deep-link bus — see `SettingsRouter` for the rationale on
     /// why this isn't `LayoutState`.
@@ -45,21 +41,6 @@ struct SettingsView: View {
             }
     }
 
-#if os(iOS)
-    private var showsCompactIOSCreditsButton: Bool {
-        containerHorizontalSizeClass == .compact &&
-        aiChatPreferences.isAIEnabled &&
-        AIChatAvailability.isAvailable
-    }
-
-    private func presentPaywallFromCompactIOSSettings() {
-        dismiss()
-        Task { @MainActor in
-            try? await Task.sleep(nanoseconds: 350_000_000)
-            Store.shared.togglePaywall(reason: .manaully)
-        }
-    }
-#endif
     
     private func content() -> AnyView {
         if #available(macOS 14.0, iOS 17.0, *) {
@@ -147,14 +128,6 @@ struct SettingsView: View {
                     }
                 }
             }
-
-            if showsCompactIOSCreditsButton {
-                ToolbarItem(placement: .topBarTrailing) {
-                    AICreditsToolbarButton {
-                        presentPaywallFromCompactIOSSettings()
-                    }
-                }
-            }
         }
 #endif
     }
@@ -188,10 +161,8 @@ struct SettingsView: View {
                 BackupsSettingsView()
             case .security:
                 SecuritySettingsView()
-            case .cloudStorage:
-                CloudStorageSettingsView()
-            case .ai:
-                AISettingsView()
+
+
 #if os(macOS)
             case .fonts:
                 FontsSettingsView()
@@ -217,8 +188,8 @@ extension SettingsView {
         case medias
         case backups
         case security
-        case cloudStorage
-        case ai
+
+
 #if os(macOS)
         case fonts
 #elseif os(iOS)
@@ -243,11 +214,8 @@ extension SettingsView {
                     return .localizable(.settingsBackupsName)
                 case .security:
                     return .localizable(.settingsSecurityName)
-                case .cloudStorage:
-                    return .localizable(.cloudStorageConnectedAccounts)
-                case .ai:
-                    // TODO: localize once a key is added.
-                    return "AI"
+
+
 #if os(macOS)
                 case .fonts:
                     return .localizable(.settingsFontsName)
@@ -276,10 +244,8 @@ extension SettingsView {
                     return .clockArrowCirclepath
                 case .security:
                     return .lockShield
-                case .cloudStorage:
-                    return .externaldriveConnectedToLineBelow
-                case .ai:
-                    return .sparkles
+
+
 #if os(macOS)
                 case .fonts:
                     return .textformat
@@ -303,8 +269,8 @@ extension SettingsView {
                 case .medias: "medias"
                 case .backups: "backups"
                 case .security: "security"
-                case .cloudStorage: "cloudStorage"
-                case .ai: "ai"
+
+
 #if os(macOS)
                 case .fonts: "fonts"
 #elseif os(iOS)

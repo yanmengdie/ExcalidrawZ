@@ -21,7 +21,6 @@ struct HomeTipsSection: View {
             ScrollView(.horizontal, showsIndicators: false) {
                 HStack {
                     HomeTipItemView.whatsNew
-                    HomeTipItemView.ai
                     HomeTipItemView.orginzeFiles
                     HomeTipItemView.fileHistory
                     HomeTipItemView.share

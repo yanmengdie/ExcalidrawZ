@@ -20,7 +20,7 @@ import ChocofordUI
 import Logging
 
 enum EditorRoute: Hashable {
-    case aiChat
+    case none
 }
 
 struct ExcalidrawEditor: View {
@@ -133,17 +133,6 @@ struct ExcalidrawEditor: View {
         return nil
     }
 
-    private var usesCompactIOSAIChatSurfaces: Bool {
-#if os(iOS)
-        ExcalidrawToolbarLayoutPolicy.usesCompactIOSBottomToolbar(
-            horizontalSizeClass: containerHorizontalSizeClass,
-            containerWidth: containerSize.width
-        )
-#else
-        false
-#endif
-    }
-
     private var activeCloudStorageMetadataRevision: Int {
         guard case .cloudStorageFile(let reference) = activeFile else { return 0 }
         return cloudStorageDocumentStore.metadataRevision(for: reference.locationID)
@@ -172,7 +161,6 @@ struct ExcalidrawEditor: View {
 
     private var shouldFloatNavigationToolbarOverCanvas: Bool {
 #if os(iOS)
-        guard !usesCompactIOSAIChatSurfaces else { return false }
         return UIDevice.current.userInterfaceIdiom == .pad
 #elseif os(macOS)
         true
@@ -242,9 +230,6 @@ struct ExcalidrawEditor: View {
             .environment(\.excalidrawNativeViewportInsets, nativeViewportInsetsForWeb)
             .allowsHitTesting(!isLoadingFile)
             .ignoresSafeArea(.container, edges: canvasIgnoredSafeAreaEdges)
-#if os(iOS)
-            .dismissKeyboardOnCanvasTap(isEnabled: layoutState.isCompactAIChatInputEditing)
-#endif
             .background {
 #if os(iOS)
                 Color.clear
@@ -269,15 +254,6 @@ struct ExcalidrawEditor: View {
                 .allowsHitTesting(!isLoadingFile)
         }
         .readSize($editorContentSize)
-        .overlay(alignment: .bottom) {
-#if os(iOS)
-            if !usesCompactIOSAIChatSurfaces {
-                AIChatIslandOverlay(canvasSize: editorContentSize)
-            }
-#else
-            AIChatIslandOverlay(canvasSize: editorContentSize)
-#endif
-        }
 #if os(macOS)
         .overlay(alignment: .bottomTrailing) {
             VStack(alignment: .trailing, spacing: 8) {
@@ -315,19 +291,11 @@ struct ExcalidrawEditor: View {
 //#endif
 //        }
 //#endif
-#if os(iOS)
-        .overlay(alignment: .bottom) {
-            CompactAIChatEditorOverlays()
-        }
-#endif
         .background {
             NativeViewportInsetsMeasurementView(
                 insets: $measuredNativeViewportInsets
             )
         }
-        .animation(.smooth(duration: 0.3), value: layoutState.isAIChatIslandMode)
-        .animation(.smooth(duration: 0.3), value: layoutState.isCompactAIChatToolbarPresented)
-        .animation(.smooth(duration: 0.3), value: layoutState.isCompactAIChatInputEditing)
         .modifier(
             LockedFileUnlockOverlayModifier(
                 activeFile: activeFile,
@@ -478,15 +446,6 @@ struct ExcalidrawEditor: View {
 
     private var editorWithDocumentLifecycle: some View {
         editorWithCloudStorageLifecycle
-        .watch(value: fileState.currentActiveFileIsInTrash) { _ in
-            collapseCompactAISurfacesIfCurrentFileIsTrashed()
-        }
-        .watch(value: layoutState.isAIChatIslandMode) { _ in
-            collapseCompactAISurfacesIfCurrentFileIsTrashed()
-        }
-        .watch(value: layoutState.isCompactAIChatToolbarPresented) { _ in
-            collapseCompactAISurfacesIfCurrentFileIsTrashed()
-        }
         .task {
             noteOpenTransitionStarted(for: activeFile)
             prepareCanvasLoadingPresentation(for: activeFile)
@@ -494,7 +453,6 @@ struct ExcalidrawEditor: View {
             await loadExcalidrawFile(from: activeFile)
         }
         .onAppear {
-            collapseCompactAISurfacesIfCurrentFileIsTrashed()
             refreshActiveCloudStorageMetadata()
         }
         .onDisappear {
@@ -593,12 +551,6 @@ struct ExcalidrawEditor: View {
             case .collaborationFile, nil:
                 break
         }
-    }
-
-    private func collapseCompactAISurfacesIfCurrentFileIsTrashed() {
-        guard fileState.currentActiveFileIsInTrash else { return }
-        layoutState.isAIChatIslandMode = false
-        layoutState.exitCompactAIChatToolbar()
     }
 
     private func beginFileLoadRevealGuard(fileID: String) {
@@ -729,7 +681,8 @@ struct ExcalidrawEditor: View {
                     
                 case .localFile(let url):
                     let data = try await FileSyncCoordinator.shared.openFile(url)
-                    let file = try ExcalidrawFile(data: data, id: activeFile.id)
+                    let file = try await Self.parseDrawing(data, id: activeFile.id)
+                    await FileCoordinator.shared.recordCanvasRead(at: url, data: data)
                     await MainActor.run {
                         guard self.activeFile?.id == activeFile.id else { return }
                         self.excalidrawFile = file
@@ -737,7 +690,8 @@ struct ExcalidrawEditor: View {
 
                 case .temporaryFile(let url):
                     let data = try await fileState.readTemporaryFileContent(at: url)
-                    let file = try ExcalidrawFile(data: data, id: activeFile.id)
+                    let file = try await Self.parseDrawing(data, id: activeFile.id)
+                    await FileCoordinator.shared.recordCanvasRead(at: url, data: data)
                     await MainActor.run {
                         guard self.activeFile?.id == activeFile.id else { return }
                         self.excalidrawFile = file
@@ -777,6 +731,12 @@ struct ExcalidrawEditor: View {
                 self.canvasLoadingState = .error(error)
             }
         }
+    }
+
+    nonisolated private static func parseDrawing(_ data: Data, id: String) async throws -> ExcalidrawFile {
+        try await Task.detached(priority: .userInitiated) {
+            try ExcalidrawFile(data: data, id: id)
+        }.value
     }
 
     private func loadCloudStorageFile(
@@ -1112,6 +1072,14 @@ struct ExcalidrawEditor: View {
             return
         }
 
+        if case .localFile(let url) = targetFile,
+           url.pathExtension.lowercased() == "excalidraw" {
+            if await FileCoordinator.shared.isKnownCanvasVersion(at: url, data: latestData) { return }
+            guard fileState.excalidrawWebCoordinator?.documentSyncController.hasPendingCanvasContent != true else {
+                return
+            }
+        }
+
         self.logger.info("pullUpdatingFromCloud")
         do {
             let data: Data
@@ -1125,7 +1093,14 @@ struct ExcalidrawEditor: View {
                 data = latestData
             }
             guard !Task.isCancelled else { return }
-            let file = try ExcalidrawFile(data: data, id: targetFileID)
+            let file = try await Self.parseDrawing(data, id: targetFileID)
+            if case .localFile(let url) = targetFile,
+               url.pathExtension.lowercased() == "excalidraw" {
+                guard !Task.isCancelled,
+                      self.externallyObservedDocument?.id == targetFileID,
+                      fileState.excalidrawWebCoordinator?.documentSyncController.hasPendingCanvasContent != true else { return }
+                await FileCoordinator.shared.recordCanvasRead(at: url, data: latestData)
+            }
             await MainActor.run {
                 guard !Task.isCancelled,
                       self.externallyObservedDocument?.id == targetFileID else { return }
