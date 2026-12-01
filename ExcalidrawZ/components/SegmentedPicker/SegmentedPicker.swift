@@ -29,13 +29,16 @@ struct SegmentedPicker<Selection, Content>: View where Selection : Hashable, Con
     @Environment(\.colorScheme) private var colorScheme
     
     @Binding var selection: Selection?
+    let spacing: CGFloat?
     var content: () -> Content
     
     init(
         selection: Binding<Selection?>,
+        spacing: CGFloat? = nil,
         @ViewBuilder content: @escaping () -> Content
     ) {
         self._selection = selection
+        self.spacing = spacing
         self.content = content
     }
     
@@ -43,7 +46,7 @@ struct SegmentedPicker<Selection, Content>: View where Selection : Hashable, Con
     @State private var canAnimateSelectionBackground = false
     
     var body: some View {
-        _VariadicView.Tree(SegmentedPickerContent()) {
+        _VariadicView.Tree(SegmentedPickerContent(spacing: spacing)) {
             content()
         }
         .backgroundPreferenceValue(
@@ -120,12 +123,13 @@ struct SegmentedPicker<Selection, Content>: View where Selection : Hashable, Con
 
 
 fileprivate struct SegmentedPickerContent: _VariadicView_MultiViewRoot {
+    let spacing: CGFloat?
     @State private var height: CGFloat = .zero
     
     @ViewBuilder
     func body(children: _VariadicView.Children) -> some View {
         let lastID = children.last?.id
-        HStack {
+        HStack(spacing: spacing) {
             ForEach(children) { child in
                 child
                 if child.id != lastID {

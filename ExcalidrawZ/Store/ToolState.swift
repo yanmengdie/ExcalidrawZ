@@ -27,9 +27,8 @@ enum ExcalidrawTool: Int, Hashable, CaseIterable {
     
     case frame
     case webEmbed
-    case magicFrame
-    
-    case hand
+
+    case hand = 14
     case lasso
     
     // extra tool
@@ -68,7 +67,7 @@ enum ExcalidrawTool: Int, Hashable, CaseIterable {
             case .webEmbed:
                 self = .webEmbed
             case .magicFrame:
-                self = .magicFrame
+                return nil
                 
             case .hand:
                 self = .hand
@@ -105,7 +104,7 @@ enum ExcalidrawTool: Int, Hashable, CaseIterable {
                 Character("9")
             case .hand:
                 Character("h")
-            case .webEmbed, .magicFrame, .lasso:
+            case .webEmbed, .lasso:
                 nil
         }
     }
@@ -138,8 +137,6 @@ enum ExcalidrawTool: Int, Hashable, CaseIterable {
                 self = .frame
             case "webEmbed":
                 self = .webEmbed
-            case "magicFrame":
-                self = .magicFrame
             case "hand":
                 self = .hand
             case "lasso":
@@ -177,8 +174,6 @@ enum ExcalidrawTool: Int, Hashable, CaseIterable {
                 "frame"
             case .webEmbed:
                 "webEmbed"
-            case .magicFrame:
-                "magicFrame"
             case .hand:
                 "hand"
             case .lasso:
@@ -225,8 +220,6 @@ enum ExcalidrawTool: Int, Hashable, CaseIterable {
                 String(localizable: .toolbarWebEmbed)
             case .frame:
                 String(localizable: .toolbarFrame)
-            case .magicFrame:
-                String(localizable: .toolbarMagicFrame)
 //            case .lasso:
 //                    .localizable(.toolbarLasso)
 //            case .text2Diagram:
@@ -282,8 +275,6 @@ enum ExcalidrawTool: Int, Hashable, CaseIterable {
                 .grid
             case .webEmbed:
                 .chevronLeftForwardslashChevronRight
-            case .magicFrame:
-                .wandAndStarsInverse
             case .hand:
                 .handRaised
             case .lasso:
@@ -359,11 +350,6 @@ enum ExcalidrawTool: Int, Hashable, CaseIterable {
                     .font(.body.weight(.semibold))
             case .webEmbed:
                 Image(systemSymbol: .chevronLeftForwardslashChevronRight)
-                    .resizable()
-                    .scaledToFit()
-                    .font(.body.weight(.semibold))
-            case .magicFrame:
-                Image(systemSymbol: .wandAndStarsInverse)
                     .resizable()
                     .scaledToFit()
                     .font(.body.weight(.semibold))
@@ -471,8 +457,6 @@ final class ToolState: ObservableObject {
             switch tool {
                 case .webEmbed:
                     try await coordinator?.toggleToolbarAction(tool: .webEmbed)
-                case .magicFrame:
-                    try await coordinator?.toggleToolbarAction(tool: .magicFrame)
                 case .lasso:
                     try await coordinator?.toggleToolbarAction(tool: .lasso)
                 default:

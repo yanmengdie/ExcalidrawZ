@@ -82,6 +82,27 @@ struct ExcalidrawToolbar: View {
 #if os(iOS)
             .excalidrawToolbarSurface(.circle)
 #endif
+#if os(macOS)
+        let toolPicker = segmentedPicker(
+            sizeClass: .expanded,
+            primaryPickerItems: toolOrder.tools,
+            secondaryPickerItems: [],
+            toolOrder: toolOrder,
+            size: 16,
+            spacing: 2
+        )
+        .fixedSize(horizontal: true, vertical: false)
+
+        ViewThatFits(in: .horizontal) {
+            toolPicker
+            ScrollView(.horizontal) {
+                toolPicker
+            }
+            .scrollIndicators(.hidden)
+            .frame(height: 32)
+        }
+        .disabled(canvasPreferences.viewModeEnabled)
+#else
         ExcalidrawToolbarToolContainer { sizeClass in
             let pickerItems = toolOrder.pickerItems(for: sizeClass)
             
@@ -117,8 +138,6 @@ struct ExcalidrawToolbar: View {
 #endif
             }
         }
-#if os(macOS)
-        .disabled(canvasPreferences.viewModeEnabled)
 #endif
 
         moreTools()
@@ -178,10 +197,11 @@ struct ExcalidrawToolbar: View {
         secondaryPickerItems: [ExcalidrawTool],
         toolOrder: ExcalidrawToolbarToolOrder,
         size: CGFloat = 20,
-        withFooter: Bool = true
+        withFooter: Bool = true,
+        spacing: CGFloat? = nil
     ) -> some View {
         HStack(spacing: size / 2) {
-            SegmentedPicker(selection: $toolState.activatedTool) {
+            SegmentedPicker(selection: $toolState.activatedTool, spacing: spacing) {
                 primaryToolPikcerItems(
                     primaryPickerItems,
                     size: size,

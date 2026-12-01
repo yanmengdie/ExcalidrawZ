@@ -312,8 +312,6 @@ final class ScreenAnnotationSession: ObservableObject {
                 tool = .frame
             case "embeddable":
                 tool = .webEmbed
-            case "magicframe":
-                tool = .magicFrame
             default:
                 tool = nil
         }
@@ -734,8 +732,6 @@ private extension ExcalidrawTool {
         switch self {
             case .webEmbed:
                 "webEmbed"
-            case .magicFrame:
-                "wireframe"
             case .lasso:
                 "lasso"
             default:

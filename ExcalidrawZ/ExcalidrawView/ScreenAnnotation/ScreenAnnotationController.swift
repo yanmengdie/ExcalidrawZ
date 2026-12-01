@@ -90,7 +90,7 @@ final class ScreenAnnotationController {
             storedData: toolbarOrderData
         )
         let tools = toolbarToolOrder.tools.filter {
-            ![.image, .frame, .webEmbed, .magicFrame].contains($0)
+            ![.image, .frame, .webEmbed].contains($0)
         }
         let session = ScreenAnnotationSession(
             toolbarTools: tools

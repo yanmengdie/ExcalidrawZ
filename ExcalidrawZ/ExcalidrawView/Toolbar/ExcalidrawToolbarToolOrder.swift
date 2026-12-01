@@ -26,7 +26,6 @@ struct ExcalidrawToolbarToolOrder: Equatable, Hashable {
         .hand,
         .frame,
         .webEmbed,
-        .magicFrame,
     ]
 
     private static let shortcutLabels = [
