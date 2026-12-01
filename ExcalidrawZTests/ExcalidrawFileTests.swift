@@ -6,6 +6,7 @@
 //
 
 import XCTest
+import CoreData
 @testable import ExcalidrawZ
 
 /// Tests for ExcalidrawFile model encoding/decoding functionality
@@ -82,6 +83,25 @@ final class ExcalidrawFileTests: XCTestCase {
         XCTAssertEqual(jsonObject?["source"] as? String, "https://excalidraw.com")
         XCTAssertEqual(jsonObject?["version"] as? Int, 2)
         XCTAssertEqual(jsonObject?["type"] as? String, "excalidraw")
+    }
+
+    func testLocalDocumentExportPreservesEmbeddedMedia() async throws {
+        let image = ExcalidrawFile.ResourceFile(
+            mimeType: "image/png",
+            id: "embedded-image",
+            dataURL: "data:image/png;base64,AA=="
+        )
+        var drawing = ExcalidrawFile()
+        drawing.id = "/tmp/local drawing.excalidraw"
+        drawing.files = [image.id: image]
+        try drawing.updateContentFilesFromFiles()
+
+        let context = NSManagedObjectContext(concurrencyType: .privateQueueConcurrencyType)
+        try await drawing.syncFiles(context: context)
+        try drawing.prepareContentForExport(fileName: "Exported")
+
+        let exported = try ExcalidrawFile(data: XCTUnwrap(drawing.content))
+        XCTAssertEqual(exported.files, [image.id: image])
     }
 
     /// Test: JSON decoding functionality of ExcalidrawFile
