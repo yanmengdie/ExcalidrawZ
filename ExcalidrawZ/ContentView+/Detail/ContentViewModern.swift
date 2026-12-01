@@ -90,11 +90,20 @@ struct ContentViewModern: View {
     }
     
     
+#if os(macOS)
+    private var showsSidebarNewFileButton: Bool {
+        if case .localFolder = fileState.currentActiveGroup {
+            return false
+        }
+        return fileState.currentActiveFile == nil || fileState.isInCollaborationSpace
+    }
+#endif
+
     @ToolbarContentBuilder
     private func sidebarToolbar() -> some ToolbarContent {
         ToolbarItemGroup(placement: .primaryAction) {
 #if os(macOS)
-            if fileState.currentActiveFile == nil || fileState.isInCollaborationSpace {
+            if showsSidebarNewFileButton {
                 NewFileButton(usesFileHomeOpenTransition: fileState.currentActiveGroup != nil)
             }
 #else
