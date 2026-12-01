@@ -23,7 +23,9 @@ struct NewFileButton: View {
     @Environment(\.alertToast) private var alertToast
     @Environment(\.alert) private var alert
     @EnvironmentObject private var fileState: FileState
+#if os(iOS)
     @EnvironmentObject private var collaborationState: CollaborationState
+#endif
     @EnvironmentObject private var localFolderState: LocalFolderState
     @ObservedObject private var cloudStorageDocumentStore = CloudStorageDocumentStore.shared
     
@@ -40,33 +42,33 @@ struct NewFileButton: View {
     }
 
     
-#if canImport(AppKit)
+#if os(macOS)
     @State private var window: NSWindow?
-#elseif canImport(UIKit)
-    @State private var window: UIWindow?
 #endif
-    
+
     var body: some View {
+#if os(macOS)
+        if showsControl {
+            localNewButton()
+        } else {
+            Color.clear.frame(width: 0, height: 0)
+                .bindWindow($window)
+                .onReceive(NotificationCenter.default.publisher(for: .shouldHandleNewDraw)) { _ in
+                    guard window?.isKeyWindow == true else { return }
+                    createNewFile()
+                }
+                .onReceive(NotificationCenter.default.publisher(for: .shouldHandleNewDrawFromClipboard)) { _ in
+                    guard window?.isKeyWindow == true else { return }
+                    createNewFileFromClipboard()
+                }
+        }
+#else
         if fileState.isInCollaborationSpace {
             collaborationNewButton()
         } else {
-            SwiftUI.Group {
-                if showsControl {
-                    localNewButton()
-                } else {
-                    Color.clear.frame(width: 0, height: 0)
-                }
-            }
-            .bindWindow($window)
-            .onReceive(NotificationCenter.default.publisher(for: .shouldHandleNewDraw)) { _ in
-                guard window?.isKeyWindow == true else { return }
-                createNewFile()
-            }
-            .onReceive(NotificationCenter.default.publisher(for: .shouldHandleNewDrawFromClipboard)) { _ in
-                guard window?.isKeyWindow == true else { return }
-                createNewFileFromClipboard()
-            }
+            localNewButton()
         }
+#endif
     }
 
     @ViewBuilder
@@ -77,7 +79,9 @@ struct NewFileButton: View {
             } label: {
                 Label(.localizable(.generalButtonCreateNewFile), systemSymbol: .squareAndPencil)
             }
+#if os(iOS)
             .keyboardShortcut("n", modifiers: [.command])
+#endif
             
             Button {
                 createNewFileFromClipboard()
@@ -85,7 +89,9 @@ struct NewFileButton: View {
                 // TODO: Temp, change it next version.
                 Label(.localizable(.whatsNewNewDrawFromClipboardTitle), systemSymbol: .squareAndPencil)
             }
+#if os(iOS)
             .keyboardShortcut("n", modifiers: [.command, .option, .shift])
+#endif
         } label: {
             ZStack {
                 Label(.localizable(.generalButtonCreateNewFile), systemSymbol: .squareAndPencil)
@@ -116,6 +122,7 @@ struct NewFileButton: View {
 #endif
     }
 
+#if os(iOS)
     @ViewBuilder
     private func collaborationNewButton() -> some View {
         Menu {
@@ -139,6 +146,8 @@ struct NewFileButton: View {
         .help(.localizable(.toolbarButtonCollaborationNewRoom))
     }
     
+#endif
+
     @State private var isCreatingFile = false
 
 #if os(macOS)

@@ -254,9 +254,11 @@ struct ExcalidrawEditorToolbarModifier: ViewModifier {
             }
         }
 
-        if #available(macOS 13.0, iOS 16.0, *) { } else {
+#if os(iOS)
+        if #available(iOS 16.0, *) { } else {
             NewFileButton()
         }
+#endif
     }
 
 

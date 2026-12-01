@@ -29,7 +29,7 @@ struct ContentViewModern: View {
         }
 #if os(macOS)
         .background {
-            if fileState.currentActiveFile != nil, !fileState.isInCollaborationSpace {
+            if !fileState.isInCollaborationSpace {
                 NewFileButton(showsControl: false)
             }
         }
@@ -67,87 +67,22 @@ struct ContentViewModern: View {
     private func navigationView() -> some View {
         // Known issue: Cause `Unable to simultaneously satisfy constraints.` in iOS
         NavigationSplitView(columnVisibility: $columnVisibility) {
-            if #available(macOS 14.0, iOS 17.0, *) {
-#if os(macOS)
-                SidebarView()
-                     .toolbar(content: sidebarToolbar)
-#elseif os(iOS)
-                if horizontalSizeClass == .compact {
-                    SidebarView()
-                        .toolbar(content: sidebarToolbar)
-                } else {
-                    SidebarView()
-                        .toolbar(content: sidebarToolbar)
-                }
+            SidebarView()
+#if os(iOS)
+                .toolbar(content: sidebarToolbar)
 #endif
-            } else {
-                SidebarView()
-                    .toolbar(content: sidebarToolbar)
-            }
         } detail: {
              ContentViewDetail(isSettingsPresented: $isSettingsPresented)
         }
     }
     
     
-#if os(macOS)
-    private var showsSidebarNewFileButton: Bool {
-        if case .localFolder = fileState.currentActiveGroup {
-            return false
-        }
-        return fileState.currentActiveFile == nil || fileState.isInCollaborationSpace
-    }
-#endif
-
+#if os(iOS)
     @ToolbarContentBuilder
     private func sidebarToolbar() -> some ToolbarContent {
         ToolbarItemGroup(placement: .primaryAction) {
-#if os(macOS)
-            if showsSidebarNewFileButton {
-                NewFileButton(usesFileHomeOpenTransition: fileState.currentActiveGroup != nil)
-            }
-#else
             NewFileButton(usesFileHomeOpenTransition: fileState.currentActiveGroup != nil)
-#endif
         }
-        
-#if os(macOS)
-        // in macOS 14.*, the horizontalSizeClass is not `.regular`
-        // if horizontalSizeClass == .regular {
-//            ToolbarItemGroup(placement: .destructiveAction) {
-////                SidebarToggle(columnVisibility: $columnVisibility)
-//                if #available(macOS 26.0, iOS 26.0, *) {} else {
-//                    Color.clear.frame(width: 4, height: 4)
-//                }
-////                NewFileButton()
-//            }
-        // }
-#endif
-//        ToolbarItemGroup(placement: .confirmationAction) {
-//            Color.blue.frame(width: 4, height: 4)
-//        }
-//        ToolbarItemGroup(placement: .status) {
-//            Color.yellow.frame(width: 4, height: 4)
-//        }
-//        ToolbarItemGroup(placement: .principal) {
-//            Color.green.frame(width: 4, height: 4)
-//        }
-//
-//        ToolbarItemGroup(placement: .cancellationAction) {
-//            // Color.red.frame(width: 4, height: 4)
-//            if #available(macOS 15.0, *) {
-//                Color.clear.frame(height: 1)
-//            }
-//        }
-
-#if os(macOS)
-        /// It is neccessary for macOS to `space-between` the new button and sidebar toggle.
-        /// In the latest macOS 26.0, this is not needed anymore. Otherwise, there will be a blank background.
-        ToolbarItemGroup(placement: .secondaryAction) {
-            if #available(macOS 26.0, iOS 26.0, *) { } else {
-                Color.clear
-            }
-        }
-#endif
     }
+#endif
 }
