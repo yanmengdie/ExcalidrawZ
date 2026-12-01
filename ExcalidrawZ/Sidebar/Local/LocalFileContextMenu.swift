@@ -558,31 +558,24 @@ struct LocalFileRowMenuItems: View {
     private func moveToTrash() {
         let filesToDelete = Array(files)
 
-        Task {
+        Task { @MainActor in
             do {
                 for file in filesToDelete {
+                    let target = FileState.ActiveFile.localFile(file)
+                    guard await fileState.flushPendingCanvasSnapshotBeforeExternalMutation(
+                        fileID: target.id
+                    ) else { return }
+
                     try await LocalFolder.withSecurityScopedAccessToContainingFolder(for: file) {
                         _ = try await FileCoordinator.shared.coordinatedTrash(url: file)
                     }
-                    await MainActor.run {
-                        localFolderState.itemRemovedPublisher.send(file.filePath)
+                    if fileState.currentActiveFile == target {
+                        fileState.discardAndCloseActiveFile()
                     }
-                }
-
-                await MainActor.run {
-                    if let currentActiveFile = {
-                        if case .localFile(let file) = fileState.currentActiveFile {
-                            return file
-                        }
-                        return nil
-                    }(), filesToDelete.contains(currentActiveFile) {
-                        fileState.setActiveFile(nil)
-                    }
+                    localFolderState.itemRemovedPublisher.send(file.filePath)
                 }
             } catch {
-                await MainActor.run {
-                    alertToast(error)
-                }
+                alertToast(error)
             }
         }
     }

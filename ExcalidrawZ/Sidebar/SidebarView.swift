@@ -34,7 +34,7 @@ struct SidebarView: View {
     
     @ViewBuilder
     private func oneColumnSidebar() -> some View {
-        GroupListView(sortField: fileState.sortField)
+        GroupListView()
             .border(.top, color: .separatorColor)
 #if os(iOS)
             .background {

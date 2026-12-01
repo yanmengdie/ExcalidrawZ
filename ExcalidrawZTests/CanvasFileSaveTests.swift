@@ -28,4 +28,30 @@ final class CanvasFileSaveTests: XCTestCase {
         try await coordinator.coordinatedWrite(url: file, data: edited, canvasSave: true)
         XCTAssertEqual(try Data(contentsOf: file), edited)
     }
+
+#if os(macOS)
+    func testDrawingMovedToSystemTrashCanBeRestored() async throws {
+        let manager = FileManager.default
+        let folder = manager.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try manager.createDirectory(at: folder, withIntermediateDirectories: false)
+        defer { try? manager.removeItem(at: folder) }
+
+        let file = folder.appendingPathComponent("MyDraw-\(UUID()).excalidraw")
+        let drawing = Data("test drawing".utf8)
+        try drawing.write(to: file)
+
+        let destination = try await FileCoordinator.shared.coordinatedTrash(url: file)
+        let trashedFile = try XCTUnwrap(destination)
+        defer {
+            if manager.fileExists(atPath: trashedFile.path) {
+                try? manager.removeItem(at: trashedFile)
+            }
+        }
+        XCTAssertFalse(manager.fileExists(atPath: file.path))
+        XCTAssertEqual(try Data(contentsOf: trashedFile), drawing)
+
+        try manager.moveItem(at: trashedFile, to: file)
+        XCTAssertEqual(try Data(contentsOf: file), drawing)
+    }
+#endif
 }

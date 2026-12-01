@@ -8,9 +8,7 @@
 import SwiftUI
 import SwiftyAlert
 import CoreData
-import Logging
 
-private let temporaryGroupMenuLogger = Logger(label: "TemporaryGroupContextMenu")
 
 struct TemporaryGroupMenuItems: View {
     @Environment(\.managedObjectContext) private var viewContext
@@ -19,13 +17,6 @@ struct TemporaryGroupMenuItems: View {
     @EnvironmentObject private var localFolderState: LocalFolderState
     
     @FetchRequest(
-        sortDescriptors: [SortDescriptor(\.createdAt, order: .forward)],
-        predicate: NSPredicate(format: "parent = nil"),
-        animation: .default
-    )
-    var topLevelGroups: FetchedResults<Group>
-        
-    @FetchRequest(
         sortDescriptors: [SortDescriptor(\.filePath, order: .forward)],
         predicate: NSPredicate(format: "parent = nil"),
         animation: .default
@@ -33,27 +24,6 @@ struct TemporaryGroupMenuItems: View {
     private var topLevelLocalFolders: FetchedResults<LocalFolder>
     
     var body: some View {
-        Menu {
-            let groups: [Group] = topLevelGroups
-                .filter{ $0.groupType != .trash }
-                .sorted { a, b in
-                    a.groupType == .default && b.groupType != .default ||
-                    a.groupType == b.groupType && b.groupType == .normal && a.createdAt ?? .distantPast < b.createdAt ?? .distantPast
-                }
-            ForEach(groups) { group in
-                MoveToGroupMenu(
-                    destination: group,
-                    sourceGroup: nil,
-                    childrenSortKey: \Group.name,
-                    allowSubgroups: true
-                ) { targetGroupID in
-                    moveFiles(to: targetGroupID)
-                }
-            }
-        } label: {
-            Label(.localizable(.sidebarTemporaryGroupRowContextMenuSaveTo), systemSymbol: .trayAndArrowDown)
-        }
-        
         Menu {
             ForEach(topLevelLocalFolders) { folder in
                 MoveToGroupMenu(
@@ -81,68 +51,6 @@ struct TemporaryGroupMenuItems: View {
         }
     }
 
-    
-    private func moveFiles(to groupID: NSManagedObjectID) {
-        let temporaryFiles = fileState.temporaryFiles
-        let currentFileURL: URL? = if case .temporaryFile(let file) = fileState.currentActiveFile {
-            file
-        } else {
-            nil
-        }
-        
-        Task.detached {
-            let context = PersistenceController.shared.container.newBackgroundContext()
-            do {
-                var currentTemporaryFileID: NSManagedObjectID?
-                for file in temporaryFiles {
-                    let newFileID = try await PersistenceController.shared.fileRepository.createFileFromURL(
-                        file,
-                        groupObjectID: groupID
-                    )
-                    let newFileScopeID: String? = await context.perform {
-                        guard let newFile = context.object(with: newFileID) as? File else {
-                            return nil
-                        }
-                        return newFile.id?.uuidString
-                            ?? newFile.objectID.uriRepresentation().absoluteString
-                    }
-                    if file == currentFileURL {
-                        currentTemporaryFileID = newFileID
-                    }
-                }
-                
-                
-                await MainActor.run { [currentTemporaryFileID] in
-                    fileState.temporaryFiles.removeAll()
-                    fileState.expandToGroup(groupID)
-                    
-                    guard fileState.currentActiveGroup == .temporary else {
-                        return
-                    }
-                    // in temprary but no destination group.
-                    guard case let group as Group = viewContext.object(with: groupID) else {
-                        fileState.currentActiveGroup = nil
-                        fileState.setActiveFile(nil)
-                        return
-                    }
-                    
-                    fileState.currentActiveGroup = .group(group)
-
-                    if let currentFileURL,
-                       fileState.currentActiveFile == .temporaryFile(currentFileURL),
-                       let currentTemporaryFileID,
-                       case let file as File = viewContext.object(with: currentTemporaryFileID) {
-                        fileState.setActiveFile(.file(file))
-                    } else {
-                        fileState.setActiveFile(nil)
-                    }
-                    
-                }
-            } catch {
-                await alertToast(error)
-            }
-        }
-    }
     
     private func moveLocalFiles(to targetFolderID: NSManagedObjectID) {
         let temporaryFiles = fileState.temporaryFiles

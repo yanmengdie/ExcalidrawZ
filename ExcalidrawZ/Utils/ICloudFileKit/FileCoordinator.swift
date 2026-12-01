@@ -309,34 +309,33 @@ public actor FileCoordinator {
     public func coordinatedTrash(url: URL) async throws -> URL? {
         logger.info("Trashing: \(url.lastPathComponent)")
 
-        return try await withCheckedThrowingContinuation { continuation in
-            var coordinationError: NSError?
-            let coordinator = NSFileCoordinator()
-
-            coordinator.coordinate(
-                writingItemAt: url,
-                options: .forDeleting,
-                error: &coordinationError
-            ) { coordinatedURL in
-                do {
-                    var resultingURL: NSURL?
-                    try FileManager.default.trashItem(
-                        at: coordinatedURL,
-                        resultingItemURL: &resultingURL
-                    )
-                    logger.info("Successfully trashed: \(url.lastPathComponent)")
-                    continuation.resume(returning: resultingURL as URL?)
-                } catch {
-                    logger.error("Failed to trash file: \(url.lastPathComponent) - \(error)")
-                    continuation.resume(throwing: FileCoordinatorError.trashFailed(error))
-                }
-            }
-
-            if let coordinationError = coordinationError {
-                logger.error("File coordination error: \(coordinationError)")
-                continuation.resume(throwing: FileCoordinatorError.coordinationFailed(coordinationError))
+        var coordinationError: NSError?
+        var result: Result<URL?, Error>?
+        NSFileCoordinator().coordinate(
+            writingItemAt: url,
+            options: .forDeleting,
+            error: &coordinationError
+        ) { coordinatedURL in
+            do {
+                var resultingURL: NSURL?
+                try FileManager.default.trashItem(
+                    at: coordinatedURL,
+                    resultingItemURL: &resultingURL
+                )
+                logger.info("Successfully trashed: \(url.lastPathComponent)")
+                result = .success(resultingURL as URL?)
+            } catch {
+                result = .failure(FileCoordinatorError.trashFailed(error))
             }
         }
+
+        if let coordinationError {
+            throw FileCoordinatorError.coordinationFailed(coordinationError)
+        }
+        guard let result else {
+            throw FileCoordinatorError.trashFailed(CocoaError(.fileWriteUnknown))
+        }
+        return try result.get()
     }
 
     /// Create a directory with coordinated access

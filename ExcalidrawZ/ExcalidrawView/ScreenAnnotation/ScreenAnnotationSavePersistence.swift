@@ -140,7 +140,11 @@ final class ScreenAnnotationSavePersistence {
         switch destination {
             case .newFile:
                 let startedAt = Date()
-                try await createAnnotationFile(document)
+                guard let customLocationURL else {
+                    throw ScreenAnnotationSaveError.customLocationUnavailable
+                }
+                let data = try Self.documentData(documentData, settingCanvasBackground: "#ffffff")
+                try await FileCoordinator.shared.coordinatedWrite(url: customLocationURL, data: data)
                 logger.debug(
                     "Created annotation file id=\(saveID) durationMs=\(Self.milliseconds(from: startedAt))"
                 )
@@ -175,42 +179,6 @@ final class ScreenAnnotationSavePersistence {
                     documentData,
                     to: customLocationURL
                 )
-        }
-    }
-
-    private func createAnnotationFile(_ document: ExcalidrawFile) async throws {
-        var document = document
-        document.appState.viewBackgroundColor = "#ffffff"
-        document.content = try Self.documentData(
-            document.content,
-            settingCanvasBackground: "#ffffff"
-        )
-
-        let context = PersistenceController.shared.container.viewContext
-        guard let defaultGroup = try PersistenceController.shared
-            .getDefaultGroup(context: context) else {
-            throw ScreenAnnotationSaveError.defaultGroupUnavailable
-        }
-
-        let result = try await PersistenceController.shared.fileRepository
-            .createFileFromExcalidraw(
-                document,
-                groupObjectID: defaultGroup.objectID
-            )
-        let destination = ScreenAnnotationSaveDestination.libraryFile(
-            objectID: result.fileObjectID,
-            name: document.name ?? "Screen Annotations"
-        )
-        configuration.selectFileDestination(destination)
-        configuration.recordSuccessfulSave(to: destination)
-
-        if let object = try? context.existingObject(
-            with: result.fileObjectID
-        ),
-           let file = object as? File {
-            FileCoverCacheCoordinator.shared.refreshCover(
-                for: .file(file)
-            )
         }
     }
 
@@ -419,7 +387,6 @@ private struct PreparedScreenAnnotationTarget {
 
 private enum ScreenAnnotationSaveError: LocalizedError {
     case targetFileUnavailable
-    case defaultGroupUnavailable
     case invalidDestinationFormat
     case customLocationUnavailable
 
@@ -427,8 +394,6 @@ private enum ScreenAnnotationSaveError: LocalizedError {
         switch self {
             case .targetFileUnavailable:
                 "The selected Excalidraw file is unavailable."
-            case .defaultGroupUnavailable:
-                "The default Excalidraw group is unavailable."
             case .invalidDestinationFormat:
                 "The selected destination does not support this format."
             case .customLocationUnavailable:

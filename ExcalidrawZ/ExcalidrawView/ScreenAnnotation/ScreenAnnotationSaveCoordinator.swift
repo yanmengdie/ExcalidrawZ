@@ -59,11 +59,12 @@ final class ScreenAnnotationSaveCoordinator {
                 )
 
                 let queuedSave: PreparedScreenAnnotationSave
-                if destination == .customLocation {
+                let needsLocation = destination == .customLocation || destination == .newFile
+                if needsLocation {
                     completion(true)
                     await Self.waitForNextMainRunLoop()
                     guard let selectedURL = ScreenAnnotationSaveService
-                        .chooseCustomLocation(format: format) else {
+                        .chooseCustomLocation(format: destination == .newFile ? .raw : format) else {
                         logger.debug(
                             "Cancelled custom screen annotation save id=\(saveID)"
                         )
@@ -81,7 +82,7 @@ final class ScreenAnnotationSaveCoordinator {
                         saveID: saveID
                     )
                 }
-                if destination != .customLocation {
+                if !needsLocation {
                     completion(true)
                 }
             } catch {

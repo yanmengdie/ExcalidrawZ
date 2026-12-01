@@ -42,13 +42,17 @@ struct ContentView: View {
     @State private var window: UIWindow?
 #endif
     
+#if os(iOS)
     @State private var cloudContainerEventChangeListener: AnyCancellable?
     @State private var cloudContainerImportCleanupTask: Task<Void, Never>?
     
+#endif
     @State private var isFirstAppear = true
 
     private static let activeFileCloseInspectorDismissalDelay: UInt64 = 400_000_000
+#if os(iOS)
     private static let cloudKitImportSettleDelay: UInt64 = 4_000_000_000
+#endif
     
     var body: some View {
         content()
@@ -154,7 +158,9 @@ struct ContentView: View {
                     LibraryItemPreviewCoordinator.shared.register(fileState: fileState)
                     FileCoverCacheCoordinator.shared.scheduleRecentCoverPrewarm(colorScheme: colorScheme)
                 }
+#if os(iOS)
                 await prepare()
+#endif
             }
     }
 
@@ -206,6 +212,7 @@ struct ContentView: View {
         layoutState.toggleInspector()
     }
 
+#if os(iOS)
     // Check if it is first launch by checking the files count.
     private func prepare() async {
         self.cloudContainerEventChangeListener?.cancel()
@@ -230,6 +237,7 @@ struct ContentView: View {
 
         try? await fileState.mergeDefaultGroupAndTrashIfNeeded(context: viewContext)
     }
+#endif
 }
 
 #if os(macOS)

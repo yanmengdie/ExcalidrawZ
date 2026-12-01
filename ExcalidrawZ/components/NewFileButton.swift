@@ -8,6 +8,7 @@
 import SwiftUI
 import SwiftyAlert
 import CoreData
+import UniformTypeIdentifiers
 
 import ChocofordUI
 
@@ -84,6 +85,9 @@ struct NewFileButton: View {
         .fixedSize()
         .bindWindow($window)
         .help(.localizable(.generalButtonCreateNewFile))
+#if os(macOS)
+        .disabled(isCreatingFile)
+#else
         .disabled({
             if case .group(let group) = fileState.currentActiveGroup, group.groupType == .trash {
                 return true
@@ -92,6 +96,7 @@ struct NewFileButton: View {
         }() || cannotCreateInActiveCloudStorageFolder
             || fileState.currentActiveGroup == .temporary
             || isCreatingFile)
+#endif
         .onReceive(NotificationCenter.default.publisher(for: .shouldHandleNewDraw)) { _ in
             guard window?.isKeyWindow == true else { return }
             
@@ -130,6 +135,72 @@ struct NewFileButton: View {
     
     @State private var isCreatingFile = false
 
+#if os(macOS)
+    private func createNewFile() {
+        createLocalDrawing(fromClipboard: false)
+    }
+
+    private func createNewFileFromClipboard() {
+        createLocalDrawing(fromClipboard: true)
+    }
+
+    private struct ClipboardImageUnavailable: LocalizedError {
+        var errorDescription: String? { String(localizable: .pasteboardErrorNoData) }
+    }
+
+    private func createLocalDrawing(fromClipboard: Bool) {
+        guard !isCreatingFile else { return }
+        isCreatingFile = true
+
+        Task { @MainActor in
+            defer { isCreatingFile = false }
+
+            do {
+                let pngData = fromClipboard ? NSPasteboard.general.data(forType: .png) : nil
+                if fromClipboard, pngData == nil {
+                    alert(error: ClipboardImageUnavailable())
+                    return
+                }
+
+                let file: FileState.ActiveFile
+                if case .localFolder(let folder) = fileState.currentActiveGroup {
+                    let createdURL = try await folder.withSecurityScopedURL { scopedURL in
+                        try await fileState.createNewLocalFile(active: false, folderURL: scopedURL)
+                    }
+                    guard let url = createdURL else { return }
+                    localFolderState.itemCreatedPublisher.send(url.filePath)
+                    file = .localFile(url)
+                } else {
+                    let panel = NSSavePanel()
+                    panel.allowedContentTypes = [.excalidrawFile]
+                    panel.canCreateDirectories = true
+                    panel.nameFieldStringValue = String(localizable: .generalUntitled)
+                    guard panel.runModal() == .OK, let url = panel.url else { return }
+                    guard let data = ExcalidrawFile().content else {
+                        throw CocoaError(.fileWriteUnknown)
+                    }
+                    try await FileCoordinator.shared.coordinatedWrite(url: url, data: data)
+                    try await fileState.prepareOpenInPlaceAccess(to: url)
+                    file = .temporaryFile(url)
+                }
+
+                guard await fileState.requestActiveFileChange(file), let pngData else { return }
+
+                let deadline = ContinuousClock.now + .seconds(10)
+                while fileState.currentActiveFile == file, ContinuousClock.now < deadline {
+                    if let coordinator = fileState.excalidrawWebCoordinator,
+                       coordinator.documentSyncController.currentLoadedFileID == file.id {
+                        try await coordinator.loadImageToExcalidrawCanvas(imageData: pngData, type: "png")
+                        return
+                    }
+                    try await Task.sleep(for: .milliseconds(50))
+                }
+            } catch {
+                alertToast(error)
+            }
+        }
+    }
+#else
     private var cannotCreateInActiveCloudStorageFolder: Bool {
         guard case .cloudStorageFolder(let folder) = fileState.currentActiveGroup else {
             return false
@@ -312,6 +383,7 @@ struct NewFileButton: View {
             }
         }
     }
+#endif
 }
 
 struct ImportFileProvider: View {

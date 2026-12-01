@@ -300,29 +300,35 @@ struct LocalFolderMenuItems: View {
             }
         } else {
             Button(role: .destructive) {
-                if case .localFile(let file) = fileState.currentActiveFile,
-                   file.deletingLastPathComponent() == folder.url {
-                    fileState.setActiveFile(nil)
-                }
-                if let parent = folder.parent {
-                    fileState.currentActiveGroup = .localFolder(parent)
-                } else {
-                    fileState.currentActiveGroup = nil
-                }
-                Task {
+                Task { @MainActor in
+                    guard let folderURL = folder.url else { return }
+                    let folderPath = folderURL.standardizedFileURL.pathComponents
+                    let activeFile = fileState.currentActiveFile
+                    if case .localFile(let file) = activeFile,
+                       file.standardizedFileURL.pathComponents.starts(with: folderPath) {
+                        guard await fileState.flushPendingCanvasSnapshotBeforeExternalMutation(
+                            fileID: file.absoluteString
+                        ) else { return }
+                    }
                     do {
                         try await folder.withSecurityScopedURL { scopedURL async throws in
                             _ = try await FileCoordinator.shared.coordinatedTrash(url: scopedURL)
                         }
-                        try await MainActor.run {
-                            try deleteLocalFolder(folder, context: viewContext)
-                            localFolderState.objectWillChange.send()
-                            localFolderState.refreshFilesPublisher.send()
+                        if case .localFile(let file) = activeFile,
+                           file.standardizedFileURL.pathComponents.starts(with: folderPath),
+                           fileState.currentActiveFile == activeFile {
+                            fileState.discardAndCloseActiveFile()
                         }
+                        if case .localFolder(let currentFolder) = fileState.currentActiveGroup,
+                           let currentURL = currentFolder.url,
+                           currentURL.standardizedFileURL.pathComponents.starts(with: folderPath) {
+                            fileState.setActiveGroupIfNeeded(folder.parent.map { .localFolder($0) })
+                        }
+                        try deleteLocalFolder(folder, context: viewContext)
+                        localFolderState.objectWillChange.send()
+                        localFolderState.refreshFilesPublisher.send()
                     } catch {
-                        await MainActor.run {
-                            alertToast(error)
-                        }
+                        alertToast(error)
                     }
                 }
             } label: {

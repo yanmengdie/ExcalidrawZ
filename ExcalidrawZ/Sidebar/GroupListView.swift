@@ -15,22 +15,9 @@ import ChocofordUI
 struct GroupListView: View {
     @Environment(\.managedObjectContext) private var viewContext
     @Environment(\.containerHorizontalSizeClass) private var containerHorizontalSizeClass
-    @Environment(\.alertToast) var alertToast
-    @Environment(\.alert) var alert
     @Environment(\.searchExcalidrawAction) private var searchExcalidraw
 
     @EnvironmentObject var fileState: FileState
-    
-    init(sortField: ExcalidrawFileSortField) {
-        self.sortField = sortField
-    }
-
-    private var sortField: ExcalidrawFileSortField
-    
-    @State private var isCreateICloudFolderDialogPresented = false
-    @State private var isCreateLocalFolderDialogPresented = false
-    
-    @State private var createGroupType: CreateGroupSheetView.CreateGroupType = .group
     
     var body: some View {
         content
@@ -101,15 +88,6 @@ struct GroupListView: View {
                             
                             Divider()
                             
-                            // App-managed files, optionally synchronized through iCloud.
-                            DatabaseGroupsListView(sortField: sortField, fileState: fileState)
-                                .modifier(
-                                    ContentHeaderCreateButtonModifier(
-                                        groupType: .group,
-                                        title: .localizable(.sidebarGroupListSectionHeaderMyFiles)
-                                    )
-                                )
-
                             LinkedStorageSidebarSection()
                         }
                         .padding(8)
@@ -320,181 +298,6 @@ private extension LocalFolder {
 }
 #endif
 
-private struct DatabaseGroupsListView: View {
-    @FetchRequest
-    private var groups: FetchedResults<Group>
-
-    @FetchRequest(
-        sortDescriptors: [],
-        predicate: File.trashedPredicate
-    )
-    private var trashedFiles: FetchedResults<File>
-
-    private var sortField: ExcalidrawFileSortField
-    private var fileState: FileState
-
-    init(sortField: ExcalidrawFileSortField, fileState: FileState) {
-        /// Put the important things first.
-        let sortDescriptors: [SortDescriptor<Group>] = {
-            switch sortField {
-                case .updatedAt:
-                    [
-                        // SortDescriptor(\.updatedAt, order: .reverse),
-                        SortDescriptor(\.createdAt, order: .reverse)
-                    ]
-                case .name:
-                    [
-                        SortDescriptor(\.name, order: .reverse),
-                        SortDescriptor(\.updatedAt, order: .reverse),
-                        SortDescriptor(\.createdAt, order: .reverse),
-                    ]
-                case .rank:
-                    [
-                        SortDescriptor(\.rank, order: .forward),
-                        // SortDescriptor(\.updatedAt, order: .reverse),
-                        SortDescriptor(\.createdAt, order: .reverse),
-                    ]
-            }
-        }()
-
-        self.sortField = sortField
-        self.fileState = fileState
-        self._groups = FetchRequest(
-            sortDescriptors: sortDescriptors,
-            predicate: NSPredicate(
-                format: "parent = nil OR type == %@",
-                Group.GroupType.trash.rawValue
-            )
-        )
-    }
-
-    private var trashedFilesCount: Int {
-        trashedFiles.count
-    }
-
-    private var displayedGroups: [Group] {
-        groups
-            .filter {
-                $0.groupType != .trash || trashedFilesCount > 0
-            }
-            .sorted { a, b in
-                a.groupType == .default && b.groupType != .default ||
-                a.groupType == b.groupType && b.groupType == .normal && a.createdAt ?? .distantPast < b.createdAt ?? .distantPast  ||
-                a.groupType != .trash && b.groupType == .trash
-            }
-    }
-
-    var body: some View {
-        // ❕❕❕use `LazyVStack` will cause crash with error:
-        //        FAULT: NSGenericException: The window has been marked as needing another Update Constraints in Window pass,
-        //        but it has already had more Update Constraints in Window passes than there are views in the window.
-        VStack(alignment: .leading, spacing: 0) {
-            /// ❕❕❕use `id: \.self` can avoid multi-thread access crash when closing create-room-sheet...
-            ForEach(displayedGroups, id: \.self) { group in
-                GroupsView(group: group, sortField: sortField, fileState: fileState)
-            }
-        }
-        .watch(value: trashedFilesCount) { count in
-            if count == 0,
-               case .group(let group) = fileState.currentActiveGroup,
-               group.groupType == .trash {
-                fileState.setActiveFile(nil)
-                fileState.setActiveGroupIfNeeded(nil)
-            }
-        }
-    }
-}
-
-fileprivate struct ContentHeaderCreateButtonModifier: ViewModifier {
-    @Environment(\.alert) private var alert
-    @Environment(\.alertToast) private var alertToast
-    @Environment(\.sidebarHoverSuppressed) private var hoverSuppressed
-    @Environment(\.sidebarHoverAnimationsEnabled) private var hoverAnimationsEnabled
-
-    
-    var groupType: NewGroupButton.GroupType
-    var title: LocalizedStringKey
-    
-    init(
-        groupType: NewGroupButton.GroupType,
-        title: LocalizedStringKey,
-    ) {
-        self.groupType = groupType
-        self.title = title
-    }
-    
-    @State private var isImportLocalFolderDialogPresented = false
-    @State private var isCreateGroupDialogPresented = false
-    @State private var isHovered = false
-
-    private var showsHover: Bool { !hoverSuppressed && isHovered }
-    
-    func body(content: Content) -> some View {
-        VStack(spacing: 0) {
-            header()
-            content
-        }
-        .contentShape(Rectangle())
-        .trackSidebarHover($isHovered)
-    }
-    
-    @ViewBuilder
-    private func header() -> some View {
-        HStack {
-            Text(title)
-                .foregroundStyle(.secondary)
-            
-            Spacer()
-            
-            ZStack {
-                switch groupType {
-                    case .localFolder:
-                        Button {
-                             isImportLocalFolderDialogPresented.toggle()
-                        } label: {
-                            SidebarSectionAddIcon(
-                                accessibilityLabel: Text(.localizable(.fileHomeButtonCreateNewFolder))
-                            )
-                        }
-                        // Two file importers can not be called in same place
-                        .modifier(ImportLocalFolderModifier(isPresented: $isImportLocalFolderDialogPresented))
-                    case .group:
-                        Button {
-                            isCreateGroupDialogPresented.toggle()
-                        } label: {
-                            SidebarSectionAddIcon(
-                                accessibilityLabel: Text(.localizable(.fileHomeButtonCreateNewGroup))
-                            )
-                        }
-                        .modifier(
-                            CreateGroupModifier(
-                                isPresented: $isCreateGroupDialogPresented,
-                                parentGroupID: nil,
-                            )
-                        )
-                    case .cloudStorageFolder:
-                        EmptyView()
-                }
-            }
-#if os(macOS)
-            .controlSize(.large)
-            .padding(.trailing, 2)
-#endif
-            .labelStyle(.iconOnly)
-            .buttonStyle(.borderless)
-            .opacity(showsHover ? 1 : 0.4)
-            .animation(
-                hoverAnimationsEnabled && !hoverSuppressed ? .smooth : nil,
-                value: showsHover
-            )
-        }
-        .frame(maxWidth: .infinity)
-        .font(.callout.bold())
-
-    }
-    
-}
-
 struct ImportLocalFolderModifier: ViewModifier {
     @Environment(\.alertToast) private var alertToast
     
@@ -511,47 +314,44 @@ struct ImportLocalFolderModifier: ViewModifier {
                 allowedContentTypes: [.folder],
                 allowsMultipleSelection: true
             ) { urls in
-                importLocalFolders(urls: urls)
-            }
-    }
-    
-    private func importLocalFolders(urls: [URL]) {
-        let context = PersistenceController.shared.container.newBackgroundContext()
-        Task.detached {
-            do {
-                for url in urls {
-                    guard url.startAccessingSecurityScopedResource() else {
-                        throw AppError.urlError(.startAccessingSecurityScopedResourceFailed)
-                    }
-                    defer { url.stopAccessingSecurityScopedResource() }
-
-                    try await context.perform {
-                        let request = NSFetchRequest<LocalFolder>(entityName: "LocalFolder")
-                        request.predicate = NSPredicate(
-                            format: "parent == nil AND filePath == %@",
-                            url.standardizedFileURL.filePath
-                        )
-                        request.fetchLimit = 1
-                        if let existing = try context.fetch(request).first {
-                            // Re-linking is also the recovery path for an old
-                            // or provider-invalidated bookmark.
-                            existing.url = url.standardizedFileURL
-                            existing.filePath = url.standardizedFileURL.filePath
-                            existing.bookmarkData = try url.bookmarkData(
-                                options: existing.bookmarkCreationOptions,
-                                includingResourceValuesForKeys: [.nameKey],
-                                relativeTo: nil
-                            )
-                            try context.save()
-                            return
-                        }
-
-                        _ = try LocalFolder(url: url, context: context)
-                        try context.save()
+                Task {
+                    do {
+                        try await Self.linkFolders(at: urls)
+                    } catch {
+                        alertToast(error)
                     }
                 }
-            } catch {
-                await alertToast(error)
+            }
+    }
+
+    static func linkFolders(at urls: [URL]) async throws {
+        let context = PersistenceController.shared.container.newBackgroundContext()
+        for url in urls {
+            guard url.startAccessingSecurityScopedResource() else {
+                throw AppError.urlError(.startAccessingSecurityScopedResourceFailed)
+            }
+            defer { url.stopAccessingSecurityScopedResource() }
+
+            try await context.perform {
+                let request = NSFetchRequest<LocalFolder>(entityName: "LocalFolder")
+                request.predicate = NSPredicate(
+                    format: "parent == nil AND filePath == %@",
+                    url.standardizedFileURL.filePath
+                )
+                request.fetchLimit = 1
+                if let existing = try context.fetch(request).first {
+                    // Re-linking refreshes a stale or invalidated bookmark.
+                    existing.url = url.standardizedFileURL
+                    existing.filePath = url.standardizedFileURL.filePath
+                    existing.bookmarkData = try url.bookmarkData(
+                        options: existing.bookmarkCreationOptions,
+                        includingResourceValuesForKeys: [.nameKey],
+                        relativeTo: nil
+                    )
+                } else {
+                    _ = try LocalFolder(url: url, context: context)
+                }
+                try context.save()
             }
         }
     }
