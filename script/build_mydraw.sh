@@ -38,6 +38,9 @@ xcodebuild -project ExcalidrawZ.xcodeproj -scheme ExcalidrawZ -configuration Rel
     DEVELOPMENT_TEAM= PROVISIONING_PROFILE_SPECIFIER= ONLY_ACTIVE_ARCH=YES build
 
 ditto "$derived/Build/Products/Release/ExcalidrawZ.app" "$stage/MyDraw.app"
+# Xcode generates CFBundleName from the internal product name.
+/usr/libexec/PlistBuddy -c 'Set :CFBundleName MyDraw' "$stage/MyDraw.app/Contents/Info.plist"
+codesign --force --sign - --preserve-metadata=entitlements,flags,runtime "$stage/MyDraw.app"
 codesign --verify --deep --strict "$stage/MyDraw.app"
 cp LICENSE "$stage/LICENSE"
 mkdir "$stage/Third-Party Licenses"
