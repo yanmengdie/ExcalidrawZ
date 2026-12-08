@@ -147,7 +147,7 @@
             const selected = [...new Set([...selection].flatMap(id => [textCards.get(id) ?? id, ...(frameCards.get(id) ?? [])]))];
             const target = selected.length === 1 ? byID.get(selected[0]) : null;
             const editableText = target?.type === "text" && !target.containerId
-                ? { id: target.id, body: textOf(target), sample: target.customData?.myDrawSampleText === true } : null;
+                ? { id: target.id, body: textOf(target) } : null;
             return {
                 cards: [...cards.values()].map(card => ({ ...card, stale: stale.has(card.id) })),
                 selected, context: contextFor(selected, input.depth),
@@ -190,8 +190,7 @@
             const anchor = makeCard(input.anchor, x + 421, y + 164, 216, 105);
             const intro = {
                 id: id(), type: "text", text: input.editable, x: x + 418, y: y + 355,
-                width: 246, autoResize: false, fontFamily: 5, fontSize: 17, strokeColor: "#526177",
-                customData: { myDrawSampleText: true }
+                width: 246, autoResize: false, fontFamily: 5, fontSize: 17, strokeColor: "#526177"
             };
             insert([...materials, anchor, intro, ...materials.map(card => wire(card, anchor))],
                 [...materials.map(card => card.id), anchor.id, intro.id]);

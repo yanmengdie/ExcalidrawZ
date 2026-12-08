@@ -8,16 +8,15 @@ struct HarnessInspectorContent: View {
     @EnvironmentObject private var fileState: FileState
     @EnvironmentObject private var layoutState: LayoutState
     @EnvironmentObject private var lockedContent: LockedContentStateStore
-    @AppStorage("MyDrawHarnessOllamaModel") private var ollamaModel = ""
     @AppStorage("MyDrawHarnessCodexModel") private var codexModel = ""
     @AppStorage("MyDrawHarnessAntigravityModel") private var agyModel = ""
+    @AppStorage("MyDrawHarnessCodexEffort") private var codexEffort = ""
+    @AppStorage("MyDrawHarnessAntigravityEffort") private var agyEffort = ""
     @AppStorage("MyDrawHarnessRunner") private var savedRunner = ""
     @State private var showRunners = false
-    @State private var attachToRequest = false
     @State private var linkedWorkspace: HarnessAssets?
     @State private var window: NSWindow?
     @StateObject private var model = HarnessInspectorModel()
-    @State private var isImporting = false
     @State private var isTargeted = false
     @State private var operation: Task<Void, Never>?
 
@@ -46,20 +45,31 @@ struct HarnessInspectorContent: View {
     }
 
     private var runner: HarnessRunner {
-        HarnessRunner(rawValue: savedRunner) ?? (ollamaModel.isEmpty ? .sample : .ollama)
+        HarnessRunner(rawValue: savedRunner) ?? .codex
     }
 
     private var runnerModel: Binding<String> {
         switch runner {
-        case .sample: .constant("")
         case .codex: $codexModel
         case .antigravity: $agyModel
-        case .ollama: $ollamaModel
         }
     }
 
     private var selectedInstallation: HarnessRunnerInstallation? {
         model.installations.first { $0.runner == runner }
+    }
+
+    private var reasoningEfforts: [HarnessReasoningEffort] {
+        selectedInstallation?.models.first { $0.id == runnerModel.wrappedValue }?.efforts ?? []
+    }
+
+    private var runnerEffort: Binding<String> {
+        let preference = runner == .codex ? $codexEffort : $agyEffort
+        let choices = reasoningEfforts
+        return Binding(
+            get: { choices.contains { $0.rawValue == preference.wrappedValue } ? preference.wrappedValue : "" },
+            set: { preference.wrappedValue = $0 }
+        )
     }
 
     private var runnerSelectionLabel: String {
@@ -111,17 +121,6 @@ struct HarnessInspectorContent: View {
         }
         .background(Color(nsColor: .windowBackgroundColor))
         .bindWindow($window)
-        .fileImporter(isPresented: $isImporting, allowedContentTypes: [
-            .pdf, .png, .jpeg, .plainText, .commaSeparatedText, .tabSeparatedText,
-            UTType(filenameExtension: "md") ?? .plainText,
-            UTType(filenameExtension: "tex") ?? .plainText
-        ], allowsMultipleSelection: true) { result in
-            let workspace = self.workspace
-            let attach = attachToRequest
-            run { canvas in
-                try await model.importFiles(result.get(), workspace: workspace, attach: attach, canvas: canvas)
-            }
-        }
         .task(id: isPresented) {
             guard isPresented else { return }
             while !Task.isCancelled {
@@ -251,12 +250,6 @@ struct HarnessInspectorContent: View {
                     .font(.caption)
             }
 
-            if model.canUseSample && runner == .sample {
-                Text("The sample uses a built-in reply.")
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
-            }
-
             TextField("What should the draft say?", text: $model.prompt, axis: .vertical)
                 .lineLimit(3...7)
                 .textFieldStyle(.plain)
@@ -273,7 +266,7 @@ struct HarnessInspectorContent: View {
             }
             .disabled(model.isBusy)
             .help(workspace.map { "Archives original files in \($0.root.lastPathComponent)/assets" }
-                ?? "Open the drawing from a linked workspace folder")
+                ?? "Choose the folder containing this drawing, then select the files to attach.")
 
             HStack {
                 Picker("Draft format", selection: $model.tex) {
@@ -283,11 +276,12 @@ struct HarnessInspectorContent: View {
                 .labelsHidden()
                 .fixedSize()
                 Spacer()
-                Button(runner == .sample && model.canUseSample ? "Run sample" : "Generate draft") {
+                Button("Generate draft") {
                     let runner = self.runner
                     let name = runnerModel.wrappedValue
+                    let effort = HarnessReasoningEffort(rawValue: runnerEffort.wrappedValue)
                     let workspace = self.workspace
-                    run { try await model.generate(canvas: $0, workspace: workspace, runner: runner, model: name) }
+                    run { try await model.generate(canvas: $0, workspace: workspace, runner: runner, model: name, effort: effort) }
                 }
                 .buttonStyle(.borderedProminent)
                 .tint(accent)
@@ -416,7 +410,7 @@ struct HarnessInspectorContent: View {
 
     private func proposalView(_ proposal: HarnessInspectorModel.Proposal) -> some View {
         VStack(alignment: .leading, spacing: 12) {
-            Label(proposal.sample ? "Review sample draft" : "Review draft", systemImage: "checkmark.bubble")
+            Label("Review draft", systemImage: "checkmark.bubble")
                 .font(.system(size: 20, weight: .semibold))
             ForEach(proposal.sources) { source in
                 Text(source.sourceName).font(.caption).foregroundStyle(.secondary)
@@ -489,8 +483,8 @@ struct HarnessInspectorContent: View {
                 let label = turn.review?.status == .pending ? "Draft to review" :
                     turn.review?.status == .discarded ? "Discarded draft" : "Accepted draft"
                 draftBlock(label, turn.answer, color: accent)
-                if let runner = turn.runner {
-                    Text(turn.model.map { "\(runner.name) · \($0)" } ?? runner.name)
+                if !turn.runnerDetails.isEmpty {
+                    Text(turn.runnerDetails)
                         .font(.caption).foregroundStyle(.secondary)
                 }
                 if !turn.sources.isEmpty {
@@ -526,6 +520,9 @@ struct HarnessInspectorContent: View {
                 HStack(spacing: 8) {
                     Image(systemName: runner.icon).foregroundStyle(accent)
                     Text(runnerSelectionLabel).font(.subheadline.weight(.medium)).lineLimit(1)
+                    if let effort = HarnessReasoningEffort(rawValue: runnerEffort.wrappedValue) {
+                        Text(effort.name).font(.caption).foregroundStyle(.secondary)
+                    }
                     Spacer()
                     Image(systemName: "chevron.up.chevron.down").font(.caption)
                 }
@@ -560,8 +557,7 @@ struct HarnessInspectorContent: View {
                         Image(systemName: item.icon).foregroundStyle(accent).frame(width: 20)
                         VStack(alignment: .leading, spacing: 2) {
                             Text(item.name).fontWeight(.medium)
-                            Text(item == .sample ? "Built-in reply" :
-                                    installation?.version ?? installation?.status ??
+                            Text(installation?.version ?? installation?.status ??
                                         (model.isDiscovering ? "Checking this Mac…" : "Unavailable"))
                                 .font(.caption).foregroundStyle(.secondary)
                         }
@@ -575,28 +571,26 @@ struct HarnessInspectorContent: View {
                 }
                 .buttonStyle(.plain)
             }
-            if runner != .sample {
-                Divider()
-                if runner == .ollama && selectedInstallation?.models.isEmpty != false {
-                    TextField("Ollama model name", text: runnerModel)
-                        .textFieldStyle(.roundedBorder)
-                } else {
-                    Picker("Model", selection: runnerModel) {
-                        Text("CLI default").tag("")
-                        if !runnerModel.wrappedValue.isEmpty,
-                           selectedInstallation?.models.contains(where: { $0.id == runnerModel.wrappedValue }) != true {
-                            Text(runnerModel.wrappedValue).tag(runnerModel.wrappedValue)
-                        }
-                        ForEach(selectedInstallation?.models ?? []) { item in
-                            Text(item.name).tag(item.id)
-                        }
-                    }
+            Divider()
+            Picker("Model", selection: runnerModel) {
+                Text("CLI default").tag("")
+                if !runnerModel.wrappedValue.isEmpty,
+                   selectedInstallation?.models.contains(where: { $0.id == runnerModel.wrappedValue }) != true {
+                    Text(runnerModel.wrappedValue).tag(runnerModel.wrappedValue)
                 }
-                if runner == .codex || runner == .antigravity {
-                    Text("Sending a draft request shares its selected context with the CLI’s configured service.")
-                        .font(.caption).foregroundStyle(.secondary)
+                ForEach(selectedInstallation?.models ?? []) { item in
+                    Text(item.name).tag(item.id)
                 }
             }
+            Picker("Reasoning effort", selection: runnerEffort) {
+                Text("Model default").tag("")
+                ForEach(reasoningEfforts) { effort in
+                    Text(effort.name).tag(effort.rawValue)
+                }
+            }
+            .disabled(reasoningEfforts.isEmpty)
+            Text("Sending a draft request shares its selected context with the CLI’s configured service.")
+                .font(.caption).foregroundStyle(.secondary)
             if let error = model.discoveryError {
                 Text(error).font(.caption).foregroundStyle(.secondary)
             }
@@ -615,36 +609,44 @@ struct HarnessInspectorContent: View {
     }
 
     private func chooseAttachments(attach: Bool) {
-        if workspace != nil {
-            attachToRequest = attach
-            isImporting = true
-            return
-        }
-        run { _ in
-            guard let drawing = drawingURL else {
-                throw HarnessError.message("Save or open a drawing in a local folder before attaching files.")
-            }
-            let panel = NSOpenPanel()
-            panel.canChooseFiles = false
-            panel.canChooseDirectories = true
-            panel.allowsMultipleSelection = false
-            panel.prompt = "Link Workspace"
-            panel.message = "Choose the folder containing this drawing. MyDraw stores originals in assets/ and conversations in threads/."
-            panel.directoryURL = drawing.deletingLastPathComponent()
-            let response: NSApplication.ModalResponse
-            if let window {
-                response = await panel.beginSheetModal(for: window)
+        run { canvas in
+            let targetWorkspace: HarnessAssets
+            if let workspace {
+                targetWorkspace = workspace
             } else {
-                response = await panel.begin()
+                guard let drawing = drawingURL else {
+                    throw HarnessError.message("Save or open a drawing in a local folder before attaching files.")
+                }
+                let panel = NSOpenPanel()
+                panel.canChooseFiles = false
+                panel.canChooseDirectories = true
+                panel.prompt = "Link Workspace"
+                panel.message = "Choose the folder containing this drawing. MyDraw stores originals in assets/ and conversations in threads/."
+                panel.directoryURL = drawing.deletingLastPathComponent()
+                let response = if let window { await panel.beginSheetModal(for: window) } else { await panel.begin() }
+                guard response == .OK, let root = panel.url else { return }
+                guard drawing.resolvingSymlinksInPath().isContained(in: root.resolvingSymlinksInPath()) else {
+                    throw HarnessError.message("Choose a workspace that contains the current drawing.")
+                }
+                try await ImportLocalFolderModifier.linkFolders(at: [root])
+                targetWorkspace = HarnessAssets(drawing: drawing, root: root)
+                linkedWorkspace = targetWorkspace
             }
-            guard response == .OK, let root = panel.url else { return }
-            guard drawing.resolvingSymlinksInPath().isContained(in: root.resolvingSymlinksInPath()) else {
-                throw HarnessError.message("Choose a workspace that contains the current drawing.")
-            }
-            try await ImportLocalFolderModifier.linkFolders(at: [root])
-            linkedWorkspace = HarnessAssets(drawing: drawing, root: root)
-            attachToRequest = attach
-            isImporting = true
+
+            let panel = NSOpenPanel()
+            panel.canChooseFiles = true
+            panel.canChooseDirectories = false
+            panel.allowsMultipleSelection = true
+            panel.prompt = attach ? "Attach" : "Import"
+            panel.directoryURL = targetWorkspace.root
+            panel.allowedContentTypes = [
+                .pdf, .png, .jpeg, .plainText, .commaSeparatedText, .tabSeparatedText,
+                UTType(filenameExtension: "md") ?? .plainText,
+                UTType(filenameExtension: "tex") ?? .plainText
+            ]
+            let response = if let window { await panel.beginSheetModal(for: window) } else { await panel.begin() }
+            guard response == .OK else { return }
+            try await model.importFiles(panel.urls, workspace: targetWorkspace, attach: attach, canvas: canvas)
         }
     }
 

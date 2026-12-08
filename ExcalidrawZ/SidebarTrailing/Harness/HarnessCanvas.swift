@@ -15,9 +15,18 @@ struct HarnessTurn: Codable, Equatable {
     var answer: String
     var sources: [String]
     var attachments: [HarnessAttachment]? = nil
-    var runner: HarnessRunner? = nil
+    var runner: String? = nil
     var model: String? = nil
+    var effort: HarnessReasoningEffort? = nil
     var review: HarnessReview? = nil
+
+    var runnerName: String? {
+        runner.map { HarnessRunner(rawValue: $0)?.name ?? ($0 == "sample" ? "Writing sample" : $0.capitalized) }
+    }
+
+    var runnerDetails: String {
+        [runnerName, model, effort?.name].compactMap { $0 }.joined(separator: " · ")
+    }
 }
 
 struct HarnessReview: Codable, Equatable {
@@ -45,7 +54,6 @@ struct HarnessCard: Codable, Equatable, Identifiable {
     var page: Int? = nil
     var pages: [HarnessPage]? = nil
     var pinned: Bool? = nil
-    var sample: Bool? = nil
     var signature: String? = nil
     var dependencies: [String: String]? = nil
     var stale: Bool? = nil
@@ -111,7 +119,6 @@ struct HarnessCard: Codable, Equatable, Identifiable {
 struct HarnessSelection: Codable, Equatable {
     var id: String
     var body: String
-    var sample: Bool
 }
 
 struct HarnessDrawingElement: Codable, Equatable, Identifiable {
@@ -191,75 +198,6 @@ struct HarnessCanvas {
             throw HarnessError.message(reply.error ?? "The canvas did not return a result.")
         }
         return value
-    }
-}
-
-enum HarnessOllama {
-    struct Request: Encodable {
-        var model: String
-        var stream = false
-        var messages: [Message]
-    }
-
-    struct Message: Codable {
-        var role: String
-        var content: String
-        var images: [String]? = nil
-    }
-
-    struct Response: Decodable {
-        var message: Message?
-        var error: String?
-    }
-
-    private final class LocalConnection: NSObject, URLSessionTaskDelegate {
-        func urlSession(
-            _ session: URLSession, task: URLSessionTask,
-            willPerformHTTPRedirection response: HTTPURLResponse, newRequest request: URLRequest,
-            completionHandler: @escaping (URLRequest?) -> Void
-        ) {
-            completionHandler(nil)
-        }
-    }
-
-    static func models() async -> [HarnessRunnerModel]? {
-        struct Tags: Decodable {
-            struct Model: Decodable { let name: String }
-            let models: [Model]
-        }
-        var request = URLRequest(url: URL(string: "http://127.0.0.1:11434/api/tags")!)
-        request.timeoutInterval = 3
-        let session = localSession()
-        defer { session.finishTasksAndInvalidate() }
-        guard let (data, response) = try? await session.data(for: request),
-              (response as? HTTPURLResponse)?.statusCode == 200 else { return nil }
-        return (try? JSONDecoder().decode(Tags.self, from: data).models.map {
-            HarnessRunnerModel(id: $0.name, name: $0.name)
-        })
-    }
-
-    private static func localSession() -> URLSession {
-        let configuration = URLSessionConfiguration.ephemeral
-        configuration.connectionProxyDictionary = [:]
-        return URLSession(configuration: configuration, delegate: LocalConnection(), delegateQueue: nil)
-    }
-
-    static func generate(model: String, messages: [Message]) async throws -> String {
-        var request = URLRequest(url: URL(string: "http://127.0.0.1:11434/api/chat")!)
-        request.httpMethod = "POST"
-        request.timeoutInterval = 240
-        request.setValue("application/json", forHTTPHeaderField: "Content-Type")
-        request.httpBody = try JSONEncoder().encode(Request(model: model, messages: messages))
-        let session = localSession()
-        defer { session.finishTasksAndInvalidate() }
-        let (data, response) = try await session.data(for: request)
-        let result = try? JSONDecoder().decode(Response.self, from: data)
-        guard let http = response as? HTTPURLResponse, (200..<300).contains(http.statusCode),
-              let answer = result?.message?.content.trimmingCharacters(in: .whitespacesAndNewlines),
-              !answer.isEmpty else {
-            throw HarnessError.message(result?.error ?? "Ollama did not return a draft. Check the model name and local server.")
-        }
-        return answer
     }
 }
 #endif

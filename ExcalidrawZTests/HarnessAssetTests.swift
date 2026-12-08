@@ -50,16 +50,22 @@ final class HarnessAssetTests: XCTestCase {
         try fm.createDirectory(at: root, withIntermediateDirectories: true)
         defer { try? fm.removeItem(at: root) }
         let workspace = HarnessAssets(drawing: root.appendingPathComponent("main.excalidraw"), root: root)
-        var thread = HarnessCard(kind: .anchor, title: "Methods", body: "", turns: [
-            HarnessTurn(prompt: "Write a draft", answer: "First response", sources: [], runner: .codex)
-        ])
-        try workspace.writeThread(thread, replacing: nil)
+        let legacy = try JSONDecoder().decode(HarnessTurn.self, from: Data("""
+            {"prompt":"Write a draft","answer":"First response","sources":[],"runner":"ollama","model":"local"}
+            """.utf8))
+        var thread = HarnessCard(kind: .anchor, title: "Methods", body: "", turns: [legacy])
         let transcript = root.appendingPathComponent("threads/\(thread.id).md")
-        XCTAssertTrue(try String(contentsOf: transcript, encoding: .utf8).contains("First response"))
+        try fm.createDirectory(at: transcript.deletingLastPathComponent(), withIntermediateDirectories: true)
+        try Data("# Methods\n\n## User\n\nWrite a draft\n\n## Assistant · Ollama\n\nFirst response\n".utf8)
+            .write(to: transcript)
+
         let previous = thread
-        thread.turns?.append(HarnessTurn(prompt: "Continue", answer: "Follow-up", sources: []))
+        thread.turns?.append(HarnessTurn(prompt: "Continue", answer: "Follow-up", sources: [],
+            runner: HarnessRunner.codex.rawValue, model: "gpt-example", effort: .high))
         try workspace.writeThread(thread, replacing: previous)
-        XCTAssertTrue(try String(contentsOf: transcript, encoding: .utf8).contains("Follow-up"))
+        let written = try String(contentsOf: transcript, encoding: .utf8)
+        XCTAssertTrue(written.contains("## Assistant · Ollama\n\nFirst response"))
+        XCTAssertTrue(written.contains("## Assistant · Codex · gpt-example · High\n\nFollow-up"))
         let external = Data("External edit".utf8)
         try external.write(to: transcript)
         XCTAssertThrowsError(try workspace.writeThread(thread, replacing: previous))

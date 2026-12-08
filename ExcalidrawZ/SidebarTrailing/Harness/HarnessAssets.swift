@@ -83,7 +83,8 @@ struct HarnessAssets: Sendable {
             for file in turn.attachments ?? [] {
                 markdown += "\n- `../" + file.path + "`\n"
             }
-            let runner = turn.runner.map { " · " + $0.name } ?? ""
+            let details = turn.effort == nil ? (turn.runnerName ?? "") : turn.runnerDetails
+            let runner = details.isEmpty ? "" : " · " + details
             let status = turn.review.map { " · " + $0.status.rawValue } ?? ""
             markdown += "\n## Assistant" + runner + status + "\n\n" + turn.answer + "\n"
         }

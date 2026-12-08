@@ -78,22 +78,46 @@ private func command(_ executable: URL, _ arguments: [String], directory: URL,
 private func codexModels(_ data: Data) -> [HarnessRunnerModel] {
     struct Catalog: Decodable {
         struct Model: Decodable {
+            struct Reasoning: Decodable { let effort: String }
+
             let slug: String
             let display_name: String
             let visibility: String
+            let supported_reasoning_levels: [Reasoning]?
         }
         let models: [Model]
     }
     let models = (try? JSONDecoder().decode(Catalog.self, from: data).models) ?? []
-    return models.filter { $0.visibility == "list" }.map { HarnessRunnerModel(id: $0.slug, name: $0.display_name) }
+    return models.filter { $0.visibility == "list" }.map { model in
+        let efforts = model.supported_reasoning_levels?.compactMap { HarnessReasoningEffort(rawValue: $0.effort) }
+        return HarnessRunnerModel(id: model.slug, name: model.display_name, efforts: efforts)
+    }
 }
 
 private func antigravityModels(_ text: String) -> [HarnessRunnerModel] {
-    text.split(whereSeparator: \.isNewline).compactMap { line in
+    var models: [HarnessRunnerModel] = []
+    for line in text.split(whereSeparator: \.isNewline) {
         let fields = line.split(separator: "\t", maxSplits: 1)
-        guard fields.count == 2, validModel(String(fields[0])) else { return nil }
-        return HarnessRunnerModel(id: String(fields[0]), name: String(fields[1]))
+        guard fields.count == 2, validModel(String(fields[0])) else { continue }
+        let id = String(fields[0])
+        let name = String(fields[1])
+        guard let effort = HarnessReasoningEffort.allCases.first(where: {
+            id.hasSuffix("-" + $0.rawValue) && name.lowercased().hasSuffix(" (" + $0.rawValue + ")")
+        }) else {
+            models.append(HarnessRunnerModel(id: id, name: name))
+            continue
+        }
+        let baseID = String(id.dropLast(effort.rawValue.count + 1))
+        if let index = models.firstIndex(where: { $0.id == baseID }) {
+            models[index].efforts = HarnessReasoningEffort.allCases.filter {
+                $0 == effort || models[index].efforts?.contains($0) == true
+            }
+        } else {
+            let baseName = String(name.dropLast(effort.rawValue.count + 3))
+            models.append(HarnessRunnerModel(id: baseID, name: baseName, efforts: [effort]))
+        }
     }
+    return models
 }
 
 private func validModel(_ model: String) -> Bool {
@@ -125,7 +149,7 @@ private func discover(in directory: URL) -> HarnessRunnerReply {
 }
 
 private func draft(_ request: HarnessRunnerRequest, in directory: URL) throws -> HarnessRunnerReply {
-    guard let runner = request.runner, [.codex, .antigravity].contains(runner),
+    guard let runner = request.runner,
           let prompt = request.prompt, !prompt.isEmpty, prompt.utf8.count <= 400_000,
           request.model.map(validModel) ?? true else {
         throw RunnerFailure(message: "Invalid draft request.")
@@ -143,6 +167,9 @@ private func draft(_ request: HarnessRunnerRequest, in directory: URL) throws ->
             "-c", "web_search=\"disabled\"", "exec", "--ignore-user-config", "--ephemeral",
             "--sandbox", "read-only", "--skip-git-repo-check", "--output-last-message", reply.path
         ] + model
+        if let effort = request.effort {
+            args += ["-c", "model_reasoning_effort=\"\(effort.rawValue)\""]
+        }
         for (index, image) in (request.images ?? []).enumerated() {
             guard let data = Data(base64Encoded: image), data.count <= 5_000_000 else {
                 throw RunnerFailure(message: "An image attachment could not be read.")
@@ -168,10 +195,13 @@ private func draft(_ request: HarnessRunnerRequest, in directory: URL) throws ->
         let settings = """
         {"toolPermission":"request-review","permissions":{"allow":[],"deny":["command(*)","read_file(*)","write_file(*)","read_url(*)","execute_url(*)","download_url(*)","mcp(*)"]}}
         """
-        let args = [
+        var args = [
             "--sandbox", "--disable-slash-commands", "--settings", settings,
             "--input-format", "stream-json", "--output-format", "stream-json", "--print-timeout", "160s"
         ] + model
+        if let effort = request.effort {
+            args += ["--effort", effort.rawValue]
+        }
         let event = try JSONSerialization.data(withJSONObject: [
             "event": "user", "message": ["content": prompt]
         ])
