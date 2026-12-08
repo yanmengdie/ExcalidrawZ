@@ -30,7 +30,7 @@
         if (labelElement) textCards.set(labelElement.id, element.id);
         const body = labelText !== meta.label && labelElement && meta.kind !== "anchor"
             ? labelText : (meta.body ?? "");
-        const signature = fingerprint(JSON.stringify([meta.title, body, meta.pages, meta.page]));
+        const signature = fingerprint(JSON.stringify([meta.title, body, meta.pages, meta.page, meta.attachment]));
         cards.set(element.id, { ...meta, id: element.id, body, signature });
         if (element.frameId) {
             if (!frameCards.has(element.frameId)) frameCards.set(element.frameId, []);
@@ -222,13 +222,18 @@
             return true;
         }
 
+        case "saveThread":
         case "accept": {
+            const reviewOnly = command === "saveThread";
             const parent = byID.get(input.parentID);
             const previous = cards.get(input.anchor.id);
             if (input.existingAnchor && previous?.kind !== "anchor") {
                 throw new Error("The thread was removed. Select another card and generate again.");
             }
-            for (const [parentID, signature] of Object.entries(input.output?.dependencies ?? {})) {
+            if ((previous?.turns?.length ?? 0) !== input.expectedTurnCount) {
+                throw new Error("The thread changed. Reopen it before continuing.");
+            }
+            for (const [parentID, signature] of Object.entries(reviewOnly ? {} : input.output?.dependencies ?? {})) {
                 if (cards.get(parentID)?.signature !== signature ||
                     stale.has(parentID) !== input.staleSources.includes(parentID)) {
                     throw new Error("The source material changed. Generate a new proposal.");
@@ -243,7 +248,9 @@
             const links = [];
             if (!previous) {
                 for (const sourceId of Object.keys(input.output.dependencies ?? {})) {
-                    if (!cards.get(sourceId)?.pinned) links.push(wire(byID.get(sourceId), anchor));
+                    if (cards.has(sourceId) && !cards.get(sourceId)?.pinned) {
+                        links.push(wire(byID.get(sourceId), anchor));
+                    }
                 }
             }
             if (previous) {
@@ -251,7 +258,7 @@
                     ...metadata(anchor), turns: input.anchor.turns
                 } } });
             }
-            if (input.rewrite) {
+            if (!reviewOnly && input.rewrite) {
                 const target = byID.get(input.rewrite.id);
                 if (target?.type !== "text" || target.containerId || textOf(target) !== input.rewrite.body) {
                     throw new Error("The original text changed. Generate a new proposal.");
@@ -264,7 +271,7 @@
                 patch.set(target.id, {
                     text: text.text, originalText: text.originalText, width: text.width, height: text.height
                 });
-            } else {
+            } else if (!reviewOnly) {
                 const output = makeCard(input.output, Math.max(x, anchor.x + anchor.width + 104),
                     anchor.y, 350, 162);
                 additions.push(output, {
@@ -293,7 +300,7 @@
             }
 
             helper.replaceAllElements([...applyPatches(all, patch), ...converted]);
-            const targetID = input.rewrite?.id ?? input.output.id;
+            const targetID = reviewOnly ? anchor.id : (input.rewrite?.id ?? input.output.id);
             helper.focusElements([...Object.keys(input.output.dependencies ?? {}), anchor.id, targetID], {
                 mode: "fitContent", canvasOffsets: { top: 85, right: 60, bottom: 55, left: 84 }
             });

@@ -1,4 +1,5 @@
 #if os(macOS)
+import AppKit
 import Foundation
 import PDFKit
 import WebKit
@@ -13,6 +14,22 @@ struct HarnessTurn: Codable, Equatable {
     var prompt: String
     var answer: String
     var sources: [String]
+    var attachments: [HarnessAttachment]? = nil
+    var runner: HarnessRunner? = nil
+    var model: String? = nil
+    var review: HarnessReview? = nil
+}
+
+struct HarnessReview: Codable, Equatable {
+    enum Status: String, Codable {
+        case pending, accepted, discarded
+    }
+
+    var status: Status = .pending
+    let format: String
+    let before: HarnessSelection?
+    let signatures: [String: String]
+    let staleSources: [String]
 }
 
 struct HarnessCard: Codable, Equatable, Identifiable {
@@ -22,6 +39,8 @@ struct HarnessCard: Codable, Equatable, Identifiable {
     var body: String
     var preview: String? = nil
     var fileType: String? = nil
+    var attachment: HarnessAttachment? = nil
+    var excerptSource: HarnessAttachment? = nil
     var anchorID: String? = nil
     var page: Int? = nil
     var pages: [HarnessPage]? = nil
@@ -45,18 +64,18 @@ struct HarnessCard: Codable, Equatable, Identifiable {
         return pages.map { "[p.\($0.number)] \($0.text)" }.joined(separator: "\n\n")
     }
 
-    static func read(_ url: URL) throws -> HarnessCard {
-        let scoped = url.startAccessingSecurityScopedResource()
-        defer { if scoped { url.stopAccessingSecurityScopedResource() } }
-        let properties = try url.resourceValues(forKeys: [.fileSizeKey, .isRegularFileKey])
-        guard properties.isRegularFile == true, let size = properties.fileSize, size <= 25_000_000 else {
-            throw HarnessError.message("Choose a regular file up to 25 MB.")
-        }
+    static func read(_ url: URL, bytes: Data) throws -> HarnessCard {
         let ext = url.pathExtension.lowercased()
         let title = url.lastPathComponent
         let limit = 60_000
+        if ["png", "jpg", "jpeg"].contains(ext) {
+            guard bytes.count <= 5_000_000, NSImage(data: bytes) != nil else {
+                throw HarnessError.message("Choose a valid PNG or JPEG image up to 5 MB.")
+            }
+            return HarnessCard(kind: .material, title: title, body: "", preview: "Image attachment", fileType: ext.uppercased())
+        }
         if ext == "pdf" {
-            guard let pdf = PDFDocument(url: url), !pdf.isLocked else {
+            guard let pdf = PDFDocument(data: bytes), !pdf.isLocked else {
                 throw HarnessError.message("This PDF could not be opened. Unlock it before importing.")
             }
             var remaining = limit
@@ -75,7 +94,7 @@ struct HarnessCard: Codable, Equatable, Identifiable {
         }
 
         guard ["md", "txt", "tex", "csv", "tsv"].contains(ext),
-              let source = String(data: try Data(contentsOf: url), encoding: .utf8) else {
+              let source = String(data: bytes, encoding: .utf8) else {
             throw HarnessError.message("Choose a PDF or a UTF-8 Markdown, text, LaTeX, CSV or TSV file.")
         }
         let text = String(source.prefix(limit))
@@ -203,15 +222,35 @@ enum HarnessOllama {
         }
     }
 
+    static func models() async -> [HarnessRunnerModel]? {
+        struct Tags: Decodable {
+            struct Model: Decodable { let name: String }
+            let models: [Model]
+        }
+        var request = URLRequest(url: URL(string: "http://127.0.0.1:11434/api/tags")!)
+        request.timeoutInterval = 3
+        let session = localSession()
+        defer { session.finishTasksAndInvalidate() }
+        guard let (data, response) = try? await session.data(for: request),
+              (response as? HTTPURLResponse)?.statusCode == 200 else { return nil }
+        return (try? JSONDecoder().decode(Tags.self, from: data).models.map {
+            HarnessRunnerModel(id: $0.name, name: $0.name)
+        })
+    }
+
+    private static func localSession() -> URLSession {
+        let configuration = URLSessionConfiguration.ephemeral
+        configuration.connectionProxyDictionary = [:]
+        return URLSession(configuration: configuration, delegate: LocalConnection(), delegateQueue: nil)
+    }
+
     static func generate(model: String, messages: [Message]) async throws -> String {
         var request = URLRequest(url: URL(string: "http://127.0.0.1:11434/api/chat")!)
         request.httpMethod = "POST"
         request.timeoutInterval = 240
         request.setValue("application/json", forHTTPHeaderField: "Content-Type")
         request.httpBody = try JSONEncoder().encode(Request(model: model, messages: messages))
-        let configuration = URLSessionConfiguration.ephemeral
-        configuration.connectionProxyDictionary = [:]
-        let session = URLSession(configuration: configuration, delegate: LocalConnection(), delegateQueue: nil)
+        let session = localSession()
         defer { session.finishTasksAndInvalidate() }
         let (data, response) = try await session.data(for: request)
         let result = try? JSONDecoder().decode(Response.self, from: data)

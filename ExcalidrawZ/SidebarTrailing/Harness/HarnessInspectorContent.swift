@@ -4,10 +4,18 @@ import UniformTypeIdentifiers
 import ChocofordUI
 
 struct HarnessInspectorContent: View {
+    @Environment(\.managedObjectContext) private var context
     @EnvironmentObject private var fileState: FileState
     @EnvironmentObject private var layoutState: LayoutState
     @EnvironmentObject private var lockedContent: LockedContentStateStore
-    @AppStorage("MyDrawHarnessOllamaModel") private var modelName = ""
+    @AppStorage("MyDrawHarnessOllamaModel") private var ollamaModel = ""
+    @AppStorage("MyDrawHarnessCodexModel") private var codexModel = ""
+    @AppStorage("MyDrawHarnessAntigravityModel") private var agyModel = ""
+    @AppStorage("MyDrawHarnessRunner") private var savedRunner = ""
+    @State private var showRunners = false
+    @State private var attachToRequest = false
+    @State private var linkedWorkspace: HarnessAssets?
+    @State private var window: NSWindow?
     @StateObject private var model = HarnessInspectorModel()
     @State private var isImporting = false
     @State private var isTargeted = false
@@ -20,6 +28,44 @@ struct HarnessInspectorContent: View {
               !fileState.currentActiveFileIsInTrash, lockedContent.activeFileLockState != .locked,
               let editor = fileState.excalidrawWebCoordinator else { return nil }
         return HarnessCanvas(editor: editor, documentID: document.id)
+    }
+
+    private var drawingURL: URL? {
+        switch fileState.currentActiveFile {
+        case .localFile(let url), .temporaryFile(let url): url
+        default: nil
+        }
+    }
+
+    private var workspace: HarnessAssets? {
+        guard let drawing = drawingURL else { return nil }
+        if let linkedWorkspace, linkedWorkspace.drawing == drawing { return linkedWorkspace }
+        guard let folder = try? LocalFolder.rootFolder(containing: drawing, in: context),
+              let path = folder.filePath else { return nil }
+        return HarnessAssets(drawing: drawing, root: URL(fileURLWithPath: path, isDirectory: true))
+    }
+
+    private var runner: HarnessRunner {
+        HarnessRunner(rawValue: savedRunner) ?? (ollamaModel.isEmpty ? .sample : .ollama)
+    }
+
+    private var runnerModel: Binding<String> {
+        switch runner {
+        case .sample: .constant("")
+        case .codex: $codexModel
+        case .antigravity: $agyModel
+        case .ollama: $ollamaModel
+        }
+    }
+
+    private var selectedInstallation: HarnessRunnerInstallation? {
+        model.installations.first { $0.runner == runner }
+    }
+
+    private var runnerSelectionLabel: String {
+        let name = runnerModel.wrappedValue
+        guard !name.isEmpty else { return runner.name }
+        return selectedInstallation?.models.first(where: { $0.id == name })?.name ?? name
     }
 
     private var isPresented: Bool {
@@ -49,6 +95,11 @@ struct HarnessInspectorContent: View {
                         composer
                         if let anchor = model.activeAnchor, let turns = anchor.turns, !turns.isEmpty {
                             thread(turns)
+                            if turns.last?.review?.status == .pending {
+                                Button("Review saved draft") { model.resumeReview(anchor) }
+                                    .buttonStyle(.borderedProminent)
+                                    .tint(accent)
+                            }
                         }
                         threads
                     }
@@ -59,12 +110,17 @@ struct HarnessInspectorContent: View {
             footer
         }
         .background(Color(nsColor: .windowBackgroundColor))
+        .bindWindow($window)
         .fileImporter(isPresented: $isImporting, allowedContentTypes: [
-            .pdf, .plainText, .commaSeparatedText, .tabSeparatedText,
+            .pdf, .png, .jpeg, .plainText, .commaSeparatedText, .tabSeparatedText,
             UTType(filenameExtension: "md") ?? .plainText,
             UTType(filenameExtension: "tex") ?? .plainText
         ], allowsMultipleSelection: true) { result in
-            run { canvas in try await model.importFiles(result.get(), canvas: canvas) }
+            let workspace = self.workspace
+            let attach = attachToRequest
+            run { canvas in
+                try await model.importFiles(result.get(), workspace: workspace, attach: attach, canvas: canvas)
+            }
         }
         .task(id: isPresented) {
             guard isPresented else { return }
@@ -75,6 +131,9 @@ struct HarnessInspectorContent: View {
                 do { try await Task.sleep(for: .milliseconds(550)) }
                 catch { break }
             }
+        }
+        .task(id: isPresented) {
+            if isPresented && model.installations.isEmpty { await model.discoverRunners() }
         }
         .onDisappear { operation?.cancel() }
     }
@@ -157,6 +216,9 @@ struct HarnessInspectorContent: View {
                 HStack(spacing: 7) {
                     Image(systemName: card.pinned == true ? "pin.fill" : "doc.text").foregroundStyle(accent)
                     Text(card.sourceName).lineLimit(1)
+                    if model.attachedIDs.contains(card.id) {
+                        Image(systemName: "paperclip").foregroundStyle(.secondary)
+                    }
                     Spacer()
                     if card.stale == true {
                         Text("Stale").foregroundStyle(.orange)
@@ -180,7 +242,7 @@ struct HarnessInspectorContent: View {
                 .background(accent.opacity(0.08), in: RoundedRectangle(cornerRadius: 6))
             }
 
-            if !model.scene.selectedDrawing.isEmpty {
+            if runner.supportsImage && !model.scene.selectedDrawing.isEmpty {
                 Toggle("Attach a PNG of the selection", isOn: $model.includeDrawing)
                     .font(.caption)
             }
@@ -189,7 +251,7 @@ struct HarnessInspectorContent: View {
                     .font(.caption)
             }
 
-            if model.canUseSample && modelName.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+            if model.canUseSample && runner == .sample {
                 Text("The sample uses a built-in reply.")
                     .font(.caption)
                     .foregroundStyle(.secondary)
@@ -204,6 +266,15 @@ struct HarnessInspectorContent: View {
                     RoundedRectangle(cornerRadius: 8).strokeBorder(accent.opacity(0.23))
                 }
 
+            Button {
+                chooseAttachments(attach: true)
+            } label: {
+                Label("Attach files…", systemImage: "paperclip")
+            }
+            .disabled(model.isBusy)
+            .help(workspace.map { "Archives original files in \($0.root.lastPathComponent)/assets" }
+                ?? "Open the drawing from a linked workspace folder")
+
             HStack {
                 Picker("Draft format", selection: $model.tex) {
                     Text("Markdown").tag(false)
@@ -212,8 +283,11 @@ struct HarnessInspectorContent: View {
                 .labelsHidden()
                 .fixedSize()
                 Spacer()
-                Button(model.canUseSample && modelName.isEmpty ? "Run sample" : "Generate draft") {
-                    run { try await model.generate(canvas: $0, model: modelName) }
+                Button(runner == .sample && model.canUseSample ? "Run sample" : "Generate draft") {
+                    let runner = self.runner
+                    let name = runnerModel.wrappedValue
+                    let workspace = self.workspace
+                    run { try await model.generate(canvas: $0, workspace: workspace, runner: runner, model: name) }
                 }
                 .buttonStyle(.borderedProminent)
                 .tint(accent)
@@ -227,11 +301,11 @@ struct HarnessInspectorContent: View {
             HStack {
                 Text("Materials").font(.system(size: 20, weight: .semibold))
                 Spacer()
-                Button("Add files…") { isImporting = true }
+                Button("Add files…") { chooseAttachments(attach: false) }
                     .disabled(model.isBusy)
             }
 
-            Text(isTargeted ? "Release to import" : "Drop PDF, Markdown, LaTeX, text or data files here")
+            Text(isTargeted ? "Release to import" : "Drop PDFs, images, text or data files here")
                 .font(.caption)
                 .foregroundStyle(.secondary)
                 .multilineTextAlignment(.center)
@@ -243,17 +317,20 @@ struct HarnessInspectorContent: View {
                 .dropDestination(for: URL.self) { urls, _ in
                     let files = urls.filter(\.isFileURL)
                     guard !model.isBusy, !files.isEmpty else { return false }
-                    run { try await model.importFiles(files, canvas: $0) }
+                    let workspace = self.workspace
+                    run { try await model.importFiles(files, workspace: workspace, attach: false, canvas: $0) }
                     return true
                 } isTargeted: { isTargeted = $0 }
-            Text("Imported text is stored in this drawing.")
+            Text(workspace.map { "Original files are stored in \($0.root.lastPathComponent)/assets." }
+                ?? "Link a workspace folder to archive original files.")
                 .font(.caption).foregroundStyle(.secondary)
 
             ForEach(model.scene.cards.filter { $0.kind != .anchor }) { card in
                 HStack(alignment: .firstTextBaseline) {
                     Button {
-                        model.showMaterial(card)
+                        let workspace = self.workspace
                         run { canvas in
+                            try await model.showMaterial(card, workspace: workspace)
                             let _: Bool = try await canvas.call("select", ["id": card.id])
                         }
                     } label: {
@@ -283,7 +360,7 @@ struct HarnessInspectorContent: View {
                 .font(.subheadline)
                 .padding(.vertical, 4)
             }
-            if let card = model.scene.cards.first(where: { $0.id == model.material?.id }) {
+            if let card = model.material {
                 materialDetail(card)
             }
         }
@@ -293,6 +370,9 @@ struct HarnessInspectorContent: View {
     private func materialDetail(_ card: HarnessCard) -> some View {
         Divider()
         Text(card.sourceName).font(.headline)
+        if let path = card.attachment?.path {
+            Text(path).font(.caption).foregroundStyle(.secondary).textSelection(.enabled)
+        }
         if let pages = card.pages, !pages.isEmpty {
             Picker("PDF page", selection: $model.pageNumber) {
                 ForEach(pages) { page in Text("p.\(page.number)").tag(page.number) }
@@ -346,7 +426,8 @@ struct HarnessInspectorContent: View {
             }
             draftBlock(proposal.before == nil ? "Draft" : "Proposed", proposal.answer, color: .green)
             Button(proposal.before == nil ? "Add to canvas" : "Replace selected text") {
-                run { try await model.accept(canvas: $0, overwrite: proposal.before != nil) }
+                let workspace = self.workspace
+                run { try await model.finishReview(canvas: $0, workspace: workspace, accept: true, overwrite: proposal.before != nil) }
             }
             .buttonStyle(.borderedProminent)
             .tint(accent)
@@ -354,9 +435,15 @@ struct HarnessInspectorContent: View {
 
             HStack {
                 if proposal.before != nil {
-                    Button("Add as new draft") { run { try await model.accept(canvas: $0, overwrite: false) } }
+                    Button("Add as new draft") {
+                        let workspace = self.workspace
+                        run { try await model.finishReview(canvas: $0, workspace: workspace, accept: true) }
+                    }
                 }
-                Button("Discard") { model.proposal = nil }
+                Button("Discard") {
+                    let workspace = self.workspace
+                    run { try await model.finishReview(canvas: $0, workspace: workspace, accept: false) }
+                }
             }
             .disabled(model.isBusy)
         }
@@ -399,10 +486,20 @@ struct HarnessInspectorContent: View {
             ForEach(turns.indices, id: \.self) { index in
                 let turn = turns[index]
                 draftBlock("You", turn.prompt, color: .gray)
-                draftBlock("Accepted draft", turn.answer, color: accent)
+                let label = turn.review?.status == .pending ? "Draft to review" :
+                    turn.review?.status == .discarded ? "Discarded draft" : "Accepted draft"
+                draftBlock(label, turn.answer, color: accent)
+                if let runner = turn.runner {
+                    Text(turn.model.map { "\(runner.name) · \($0)" } ?? runner.name)
+                        .font(.caption).foregroundStyle(.secondary)
+                }
                 if !turn.sources.isEmpty {
                     Text(turn.sources.joined(separator: " · "))
                         .font(.caption).foregroundStyle(.secondary)
+                }
+                ForEach(turn.attachments ?? [], id: \.path) { item in
+                    Label((item.path as NSString).lastPathComponent, systemImage: "paperclip")
+                        .font(.caption).help(item.path)
                 }
             }
         }
@@ -413,22 +510,99 @@ struct HarnessInspectorContent: View {
             HStack {
                 Button(model.showMaterials ? "Back to draft" : "Materials") {
                     model.showMaterials.toggle()
-                    if model.showMaterials, let card = model.selectedMaterial { model.showMaterial(card) }
+                    if model.showMaterials, let card = model.selectedMaterial {
+                        let workspace = self.workspace
+                        run { _ in try await model.showMaterial(card, workspace: workspace) }
+                    }
                 }
                 Spacer()
                 Label("\(model.scene.cards.filter { $0.pinned == true }.count) pinned", systemImage: "pin")
                     .font(.caption)
                     .foregroundStyle(.secondary)
             }
-            HStack {
-                Image(systemName: "desktopcomputer").foregroundStyle(.secondary)
-                TextField("Local Ollama model", text: $modelName)
-                    .textFieldStyle(.roundedBorder)
-                    .accessibilityLabel("Local Ollama model")
+            Button {
+                showRunners.toggle()
+            } label: {
+                HStack(spacing: 8) {
+                    Image(systemName: runner.icon).foregroundStyle(accent)
+                    Text(runnerSelectionLabel).font(.subheadline.weight(.medium)).lineLimit(1)
+                    Spacer()
+                    Image(systemName: "chevron.up.chevron.down").font(.caption)
+                }
+                .padding(5)
             }
-            .font(.caption)
+            .disabled(model.isBusy)
+            .accessibilityLabel("Choose runner and model")
+            .popover(isPresented: $showRunners, arrowEdge: .bottom) { runnerPicker }
         }
         .padding(12)
+    }
+
+    private var runnerPicker: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            HStack {
+                Text("Runner and model").font(.headline)
+                Spacer()
+                Button {
+                    Task { await model.discoverRunners() }
+                } label: {
+                    Image(systemName: "arrow.clockwise")
+                }
+                .disabled(model.isDiscovering)
+                .accessibilityLabel("Refresh local runners")
+            }
+            ForEach(HarnessRunner.allCases) { item in
+                let installation = model.installations.first { $0.runner == item }
+                Button {
+                    savedRunner = item.rawValue
+                } label: {
+                    HStack(spacing: 10) {
+                        Image(systemName: item.icon).foregroundStyle(accent).frame(width: 20)
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text(item.name).fontWeight(.medium)
+                            Text(item == .sample ? "Built-in reply" :
+                                    installation?.version ?? installation?.status ??
+                                        (model.isDiscovering ? "Checking this Mac…" : "Unavailable"))
+                                .font(.caption).foregroundStyle(.secondary)
+                        }
+                        Spacer()
+                        if runner == item {
+                            Image(systemName: "checkmark").foregroundStyle(accent)
+                        }
+                    }
+                    .padding(6)
+                    .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+            }
+            if runner != .sample {
+                Divider()
+                if runner == .ollama && selectedInstallation?.models.isEmpty != false {
+                    TextField("Ollama model name", text: runnerModel)
+                        .textFieldStyle(.roundedBorder)
+                } else {
+                    Picker("Model", selection: runnerModel) {
+                        Text("CLI default").tag("")
+                        if !runnerModel.wrappedValue.isEmpty,
+                           selectedInstallation?.models.contains(where: { $0.id == runnerModel.wrappedValue }) != true {
+                            Text(runnerModel.wrappedValue).tag(runnerModel.wrappedValue)
+                        }
+                        ForEach(selectedInstallation?.models ?? []) { item in
+                            Text(item.name).tag(item.id)
+                        }
+                    }
+                }
+                if runner == .codex || runner == .antigravity {
+                    Text("Sending a draft request shares its selected context with the CLI’s configured service.")
+                        .font(.caption).foregroundStyle(.secondary)
+                }
+            }
+            if let error = model.discoveryError {
+                Text(error).font(.caption).foregroundStyle(.secondary)
+            }
+        }
+        .padding(14)
+        .frame(width: 300)
     }
 
     private func icon(for card: HarnessCard) -> String {
@@ -437,6 +611,40 @@ struct HarnessInspectorContent: View {
         case .excerpt: "quote.opening"
         case .output: "square.and.pencil"
         case .anchor: "bubble.left"
+        }
+    }
+
+    private func chooseAttachments(attach: Bool) {
+        if workspace != nil {
+            attachToRequest = attach
+            isImporting = true
+            return
+        }
+        run { _ in
+            guard let drawing = drawingURL else {
+                throw HarnessError.message("Save or open a drawing in a local folder before attaching files.")
+            }
+            let panel = NSOpenPanel()
+            panel.canChooseFiles = false
+            panel.canChooseDirectories = true
+            panel.allowsMultipleSelection = false
+            panel.prompt = "Link Workspace"
+            panel.message = "Choose the folder containing this drawing. MyDraw stores originals in assets/ and conversations in threads/."
+            panel.directoryURL = drawing.deletingLastPathComponent()
+            let response: NSApplication.ModalResponse
+            if let window {
+                response = await panel.beginSheetModal(for: window)
+            } else {
+                response = await panel.begin()
+            }
+            guard response == .OK, let root = panel.url else { return }
+            guard drawing.resolvingSymlinksInPath().isContained(in: root.resolvingSymlinksInPath()) else {
+                throw HarnessError.message("Choose a workspace that contains the current drawing.")
+            }
+            try await ImportLocalFolderModifier.linkFolders(at: [root])
+            linkedWorkspace = HarnessAssets(drawing: drawing, root: root)
+            attachToRequest = attach
+            isImporting = true
         }
     }
 

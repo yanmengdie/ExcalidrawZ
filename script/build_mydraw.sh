@@ -38,6 +38,7 @@ xcodebuild -project ExcalidrawZ.xcodeproj -scheme ExcalidrawZ -configuration Rel
     DEVELOPMENT_TEAM= PROVISIONING_PROFILE_SPECIFIER= ONLY_ACTIVE_ARCH=YES build
 
 ditto "$derived/Build/Products/Release/ExcalidrawZ.app" "$stage/MyDraw.app"
+bash script/build_mydraw_runner.sh "$stage/MyDraw.app"
 # Bilibili's official player needs its own origin to initialize in the iframe.
 python3 - "$stage/MyDraw.app/Contents/Resources/excalidraw-latest/assets" <<'PY'
 import sys

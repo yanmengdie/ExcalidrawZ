@@ -64,6 +64,8 @@ class ExcalidrawServer {
 #if os(macOS)
         // Register before the catch-all resource route.
         await server.appendRoute("GET /viewer/*", to: ViewerLocalRouteHandler())
+        await server.appendRoute(HTTPRoute(methods: [.POST, .PUT], path: HarnessRunnerBridge.path),
+                                 to: HarnessRunnerRoute())
 #endif
         await server.appendRoute(
             "GET /*",

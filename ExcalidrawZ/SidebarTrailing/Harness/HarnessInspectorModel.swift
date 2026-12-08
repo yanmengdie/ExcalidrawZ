@@ -9,6 +9,10 @@ final class HarnessInspectorModel: ObservableObject {
     @Published var prompt = ""
     @Published var depth = 5
     @Published var excluded: Set<String> = []
+    @Published var attachedIDs: [String] = []
+    @Published var installations: [HarnessRunnerInstallation] = []
+    @Published var isDiscovering = false
+    @Published var discoveryError: String?
     @Published var includeDrawing = true
     @Published var rewrite = false
     @Published var tex = false
@@ -24,7 +28,6 @@ final class HarnessInspectorModel: ObservableObject {
 
     struct Proposal {
         var anchor: HarnessCard
-        var existingAnchor: Bool
         var sources: [HarnessCard]
         var answer: String
         var before: HarnessSelection?
@@ -35,7 +38,8 @@ final class HarnessInspectorModel: ObservableObject {
 
     var sources: [HarnessCard] {
         let cards = Dictionary(uniqueKeysWithValues: scene.cards.map { ($0.id, $0) })
-        return scene.context.compactMap { cards[$0] }
+        var seen = Set<String>()
+        return (attachedIDs + scene.context).filter { seen.insert($0).inserted }.compactMap { cards[$0] }
     }
 
     var activeAnchor: HarnessCard? {
@@ -60,28 +64,75 @@ final class HarnessInspectorModel: ObservableObject {
         let updated: HarnessScene = try await canvas.call("read", ["depth": previousDepth])
         guard previousDepth == depth else { return }
         if capturedSelection != updated.selected {
-            excluded.removeAll()
+            excluded.formIntersection(attachedIDs)
             rewrite = false
             capturedSelection = updated.selected
         }
         if scene != updated { scene = updated }
     }
 
-    func showMaterial(_ card: HarnessCard) {
-        material = card
-        pageNumber = card.pages?.first?.number ?? 1
-        quote = card.pages?.first?.text ?? ""
+    func discoverRunners() async {
+        guard !isDiscovering else { return }
+        isDiscovering = true
+        defer { isDiscovering = false }
+        async let ollama = HarnessOllama.models()
+        var discovered: [HarnessRunnerInstallation] = []
+        do {
+            discovered = (try await HarnessRunnerClient.run(HarnessRunnerRequest())).installations ?? []
+            discoveryError = nil
+        } catch is CancellationError {
+            return
+        } catch {
+            discoveryError = error.localizedDescription
+        }
+        let models = await ollama
+        installations = discovered + [HarnessRunnerInstallation(runner: .ollama,
+            version: models.map { _ in "Local service" }, models: models ?? [],
+            status: models == nil ? "Start the Ollama service to list models" : nil)]
     }
 
-    func importFiles(_ urls: [URL], canvas: HarnessCanvas) async throws {
-        let results = await Task.detached(priority: .userInitiated) {
-            urls.map { url in Result { try HarnessCard.read(url) } }
-        }.value
+    func showMaterial(_ card: HarnessCard, workspace: HarnessAssets?) async throws {
+        let resolved = try await resolve([card], workspace: workspace)[0]
+        material = resolved.card
+        pageNumber = resolved.card.pages?.first?.number ?? 1
+        quote = resolved.card.pages?.first?.text ?? ""
+    }
+
+    func importFiles(_ urls: [URL], workspace: HarnessAssets?, attach: Bool, canvas: HarnessCanvas) async throws {
+        guard let workspace else {
+            throw HarnessError.message("Link a workspace folder and open the drawing from it to archive attachments.")
+        }
+        let results = try await LocalFolder.withSecurityScopedAccessToContainingFolder(for: workspace.drawing) {
+            await Task.detached(priority: .userInitiated) {
+                urls.map { url in Result { try workspace.archive(url) } }
+            }.value
+        }
         let cards = results.compactMap { try? $0.get() }
         if !cards.isEmpty {
-            let _: [String] = try await canvas.call("materials", ["cards": cards], mutates: true)
+            var byPath = Dictionary(scene.cards.compactMap { card in
+                card.attachment.map { ($0.path, card.id) }
+            }, uniquingKeysWith: { first, _ in first })
+            var ids: [String] = []
+            var newCards: [HarnessCard] = []
+            for card in cards {
+                guard let path = card.attachment?.path else { continue }
+                if let existing = byPath[path] {
+                    ids.append(existing)
+                } else {
+                    byPath[path] = card.id
+                    ids.append(card.id)
+                    newCards.append(card)
+                }
+            }
+            if !newCards.isEmpty {
+                let _: [String] = try await canvas.call("materials", ["cards": newCards], mutates: true)
+            }
+            if attach {
+                attachedIDs += ids.filter { !attachedIDs.contains($0) }
+                excluded.subtract(ids)
+            }
             try await refresh(canvas)
-            status = cards.count == 1 ? "Added a source to the canvas." : "Added \(cards.count) sources to the canvas."
+            status = cards.count == 1 ? "Archived 1 file in assets/." : "Archived \(cards.count) files in assets/."
         }
         let problems = zip(urls, results).compactMap { url, result in
             guard case .failure(let error) = result else { return nil as String? }
@@ -100,7 +151,7 @@ final class HarnessInspectorModel: ObservableObject {
         }
         let card = HarnessCard(kind: .excerpt, title: material.title, body: excerpt,
                                preview: HarnessCard.excerptPreview(excerpt, limit: 100),
-                               fileType: "PDF", page: pageNumber, sample: material.sample)
+                               fileType: "PDF", excerptSource: material.attachment, page: pageNumber, sample: material.sample)
         let _: [String] = try await canvas.call("materials", ["cards": [card]], mutates: true)
         try await refresh(canvas)
         status = "Added an excerpt from p.\(pageNumber)."
@@ -130,30 +181,56 @@ final class HarnessInspectorModel: ObservableObject {
         showMaterials = false
     }
 
-    func generate(canvas: HarnessCanvas, model: String) async throws {
+    private func resolve(_ cards: [HarnessCard], workspace: HarnessAssets?) async throws -> [(card: HarnessCard, image: Data?)] {
+        guard cards.contains(where: { $0.attachment != nil }) else {
+            return cards.map { ($0, nil) }
+        }
+        guard let workspace else {
+            throw HarnessError.message("Reopen this drawing from its linked workspace to read attachments.")
+        }
+        return try await LocalFolder.withSecurityScopedAccessToContainingFolder(for: workspace.drawing) {
+            try await Task.detached(priority: .userInitiated) {
+                try cards.map { card in
+                    guard let reference = card.attachment else { return (card, nil) }
+                    let opened = try workspace.open(reference)
+                    var resolved = card
+                    resolved.body = opened.card.body
+                    resolved.pages = opened.card.pages
+                    return (resolved, opened.image)
+                }
+            }.value
+        }
+    }
+
+    func generate(canvas: HarnessCanvas, workspace: HarnessAssets?, runner: HarnessRunner, model: String) async throws {
         let instruction = prompt.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !instruction.isEmpty, proposal == nil else { return }
         let displayedScene = scene
         let priorExcluded = excluded
         let priorRewrite = rewrite
+        let priorSources = sources
         try await refresh(canvas)
         guard displayedScene.selected == scene.selected,
               displayedScene.context == scene.context,
               displayedScene.cards.filter({ scene.context.contains($0.id) })
                 == scene.cards.filter({ scene.context.contains($0.id) }),
               displayedScene.selectedDrawing == scene.selectedDrawing,
-              displayedScene.editableText == scene.editableText else {
+              displayedScene.editableText == scene.editableText, priorSources == sources else {
             throw HarnessError.message("The canvas changed. Review the updated context and run again.")
         }
         let context = sources.filter { !priorExcluded.contains($0.id) }
         let before = priorRewrite ? scene.editableText : nil
         let format = tex ? "tex" : "md"
         let oldAnchor = activeAnchor
+        guard oldAnchor?.turns?.last?.review?.status != .pending else {
+            throw HarnessError.message("Review or discard the pending draft before continuing this thread.")
+        }
         var anchor = oldAnchor ?? HarnessCard(kind: .anchor,
             title: HarnessCard.excerptPreview(instruction, limit: 25), body: "")
         let answer: String
-        let sample = canUseSample && model.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+        let sample = runner == .sample
         if sample {
+            guard canUseSample else { throw HarnessError.message("Choose a runner to work with your own materials.") }
             var draft = context.contains(where: { $0.title == "ablation_results.csv" && $0.body.contains("91.4%") })
                 ? "In the low-resource experiment, sparse routing reached 91.4% F1 compared with 86.7% for the dense baseline, a gain of 4.7 percentage points."
                 : "This draft describes the comparison between sparse routing and the dense baseline in the low-resource setting."
@@ -167,15 +244,22 @@ final class HarnessInspectorModel: ObservableObject {
             answer = format == "tex" ? draft.replacingOccurrences(of: "%", with: "\\%") : draft
         } else {
             let modelName = model.trimmingCharacters(in: .whitespacesAndNewlines)
-            guard !modelName.isEmpty else { throw HarnessError.message("Enter an installed local Ollama model name.") }
             let drawing = scene.selectedDrawing
-            let screenshot: String? = if includeDrawing, !drawing.isEmpty {
-                try await canvas.call("snapshot", ["ids": drawing.map(\.id)])
-            } else {
-                nil
+            let resolved = try await resolve(context, workspace: workspace)
+            var images = resolved.compactMap(\.image).map { $0.base64EncodedString() }
+            if runner.supportsImage, includeDrawing, !drawing.isEmpty {
+                let screenshot: String = try await canvas.call("snapshot", ["ids": drawing.map(\.id)])
+                images.append(screenshot)
+            }
+            guard images.isEmpty || runner.supportsImage else {
+                throw HarnessError.message("Choose Codex or Ollama to send images, or exclude the image attachments.")
+            }
+            guard images.reduce(0, { $0 + $1.utf8.count }) <= 7_000_000 else {
+                throw HarnessError.message("Choose fewer or smaller images for this draft.")
             }
             let drawingJSON = String(decoding: try JSONEncoder().encode(drawing), as: UTF8.self)
-            let materials = context.map { "## \($0.sourceName)\n\($0.contextText)" }.joined(separator: "\n\n")
+            let materials = resolved.map { "## \($0.card.sourceName)\n\($0.image == nil ? $0.card.contextText : "[Attached image]")" }
+                .joined(separator: "\n\n")
             guard materials.utf8.count <= 140_000 else {
                 throw HarnessError.message("This request contains too much source text. Exclude a source or use a shorter PDF excerpt.")
             }
@@ -199,45 +283,96 @@ final class HarnessInspectorModel: ObservableObject {
 
                 Selected drawing JSON:
                 \(drawingJSON)
-                """, images: screenshot.map { [$0] }))
-            answer = try await HarnessOllama.generate(model: modelName, messages: messages)
+                """, images: images.isEmpty ? nil : images))
+            if runner == .ollama {
+                guard !modelName.isEmpty else { throw HarnessError.message("Select an installed Ollama model.") }
+                answer = try await HarnessOllama.generate(model: modelName, messages: messages)
+            } else {
+                let transcript = messages.map { "\($0.role.uppercased())\n\($0.content)" }.joined(separator: "\n\n")
+                let result = try await HarnessRunnerClient.run(HarnessRunnerRequest(
+                    runner: runner, model: modelName.isEmpty ? nil : modelName, prompt: transcript, images: images))
+                guard let text = result.answer else { throw HarnessError.message("The runner returned no draft.") }
+                answer = text
+            }
         }
         try Task.checkCancellation()
-        anchor.turns = (anchor.turns ?? []) + [HarnessTurn(prompt: instruction, answer: answer, sources: context.map(\.sourceName))]
-        proposal = Proposal(anchor: anchor, existingAnchor: oldAnchor != nil, sources: context,
-                            answer: answer, before: before, targetID: displayedScene.selected.first,
-                            format: format, sample: sample)
-        status = nil
+        let signatures = Dictionary(uniqueKeysWithValues: context.compactMap { card in
+            card.signature.map { (card.id, $0) }
+        })
+        var references: [HarnessAttachment] = []
+        for card in context {
+            if let file = card.attachment ?? card.excerptSource, !references.contains(file) {
+                references.append(file)
+            }
+        }
+        let review = HarnessReview(format: format, before: before, signatures: signatures,
+                                  staleSources: context.filter { $0.stale == true }.map(\.id))
+        anchor.turns = (anchor.turns ?? []) + [HarnessTurn(prompt: instruction, answer: answer,
+            sources: context.map(\.sourceName), attachments: references,
+            runner: runner, model: model.isEmpty ? nil : model, review: review)]
+        let draft = Proposal(anchor: anchor, sources: context, answer: answer, before: before,
+                             targetID: displayedScene.selected.first, format: format, sample: sample)
+        try await persist(draft, anchor: anchor, previous: oldAnchor, workspace: workspace,
+                          canvas: canvas, applyOutput: false, overwrite: false)
+        proposal = draft
+        status = "Conversation saved."
+        try await refresh(canvas)
     }
 
-    func accept(canvas: HarnessCanvas, overwrite: Bool) async throws {
-        guard let proposal else { return }
-        struct Acceptance: Encodable {
-            var anchor: HarnessCard
-            var existingAnchor: Bool
-            var parentID: String?
-            var output: HarnessCard?
-            var rewrite: HarnessSelection?
-            var replacement: String
-            var staleSources: [String]
-        }
-        let title = proposal.format == "tex" ? "Research draft.tex" : "Research draft.md"
-        let sources = Dictionary(uniqueKeysWithValues: proposal.sources.compactMap { source in
-            source.signature.map { (source.id, $0) }
-        })
-        let output = HarnessCard(kind: .output, title: title, body: proposal.answer,
-            preview: HarnessCard.excerptPreview(proposal.answer, limit: 240), anchorID: proposal.anchor.id,
-            sample: proposal.sample, dependencies: sources)
-        let _: String = try await canvas.call("accept", Acceptance(
-            anchor: proposal.anchor, existingAnchor: proposal.existingAnchor,
-            parentID: proposal.targetID, output: output, rewrite: overwrite ? proposal.before : nil,
-            replacement: proposal.answer, staleSources: proposal.sources.filter { $0.stale == true }.map(\.id)
-        ), mutates: true)
+    func resumeReview(_ anchor: HarnessCard) {
+        guard let turn = anchor.turns?.last, let review = turn.review, review.status == .pending else { return }
+        let sources = scene.cards.filter { review.signatures[$0.id] != nil }
+        proposal = Proposal(anchor: anchor, sources: sources, answer: turn.answer, before: review.before,
+                            targetID: anchor.id, format: review.format, sample: turn.runner == .sample)
+    }
+
+    func finishReview(canvas: HarnessCanvas, workspace: HarnessAssets?, accept: Bool, overwrite: Bool = false) async throws {
+        guard let proposal, let index = proposal.anchor.turns?.indices.last else { return }
+        var anchor = proposal.anchor
+        anchor.turns?[index].review?.status = accept ? .accepted : .discarded
+        try await persist(proposal, anchor: anchor, previous: proposal.anchor, workspace: workspace,
+                          canvas: canvas, applyOutput: accept, overwrite: overwrite)
         self.proposal = nil
         prompt = ""
+        attachedIDs.removeAll()
         rewrite = false
-        status = overwrite ? "Replaced the selected text." : "Added a draft to the canvas."
+        status = accept ? (overwrite ? "Replaced the selected text." : "Added a draft to the canvas.") : "Draft discarded. Conversation saved."
         try await refresh(canvas)
+    }
+
+    private func persist(_ proposal: Proposal, anchor: HarnessCard, previous: HarnessCard?,
+                         workspace: HarnessAssets?, canvas: HarnessCanvas, applyOutput: Bool, overwrite: Bool) async throws {
+        struct Commit: Encodable {
+            let anchor: HarnessCard
+            let existingAnchor: Bool
+            let expectedTurnCount: Int
+            let parentID: String?
+            let output: HarnessCard
+            let rewrite: HarnessSelection?
+            let replacement: String
+            let staleSources: [String]
+        }
+        let review = anchor.turns?.last?.review
+        let title = proposal.format == "tex" ? "Research draft.tex" : "Research draft.md"
+        let output = HarnessCard(kind: .output, title: title, body: proposal.answer,
+            preview: HarnessCard.excerptPreview(proposal.answer, limit: 240), anchorID: anchor.id,
+            sample: proposal.sample, dependencies: review?.signatures)
+        let _: String = try await canvas.call(applyOutput ? "accept" : "saveThread", Commit(
+            anchor: anchor, existingAnchor: previous != nil, expectedTurnCount: previous?.turns?.count ?? 0,
+            parentID: proposal.targetID, output: output, rewrite: overwrite ? proposal.before : nil,
+            replacement: proposal.answer, staleSources: review?.staleSources ?? []
+        ), mutates: true)
+        if let workspace {
+            do {
+                try await LocalFolder.withSecurityScopedAccessToContainingFolder(for: workspace.drawing) {
+                    try await Task.detached {
+                        try workspace.writeThread(anchor, replacing: previous)
+                    }.value
+                }
+            } catch {
+                self.error = error.localizedDescription
+            }
+        }
     }
 
     func save(text: String, name: String) async throws {
