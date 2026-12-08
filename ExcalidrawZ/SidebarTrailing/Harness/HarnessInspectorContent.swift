@@ -14,11 +14,18 @@ struct HarnessInspectorContent: View {
     @AppStorage("MyDrawHarnessAntigravityEffort") private var agyEffort = ""
     @AppStorage("MyDrawHarnessRunner") private var savedRunner = ""
     @State private var showRunners = false
+    @State private var pdfPreview: PDFPreview?
     @State private var linkedWorkspace: HarnessAssets?
     @State private var window: NSWindow?
     @StateObject private var model = HarnessInspectorModel()
     @State private var isTargeted = false
     @State private var operation: Task<Void, Never>?
+
+    private struct PDFPreview: Identifiable {
+        let citation: HarnessPDFCitation
+        let data: Data
+        var id: HarnessPDFCitation { citation }
+    }
 
     private let accent = Color(red: 0.37, green: 0.29, blue: 0.68)
 
@@ -121,6 +128,12 @@ struct HarnessInspectorContent: View {
         }
         .background(Color(nsColor: .windowBackgroundColor))
         .bindWindow($window)
+        .sheet(item: $pdfPreview) { preview in
+            let citation = preview.citation
+            PDFViewerSheet(pdfData: preview.data, fileId: citation.attachment.path,
+                           initialPage: citation.page - 1, title: citation.attachment.fileName)
+                .frame(minWidth: 580, minHeight: 620)
+        }
         .task(id: isPresented) {
             guard isPresented else { return }
             while !Task.isCancelled {
@@ -418,7 +431,9 @@ struct HarnessInspectorContent: View {
             if let before = proposal.before {
                 draftBlock("Before", before.body, color: .red, strike: true)
             }
-            draftBlock(proposal.before == nil ? "Draft" : "Proposed", proposal.answer, color: .green)
+            if let turn = proposal.anchor.turns?.last {
+                responseBlock(proposal.before == nil ? "Draft" : "Proposed", turn, color: .green)
+            }
             Button(proposal.before == nil ? "Add to canvas" : "Replace selected text") {
                 let workspace = self.workspace
                 run { try await model.finishReview(canvas: $0, workspace: workspace, accept: true, overwrite: proposal.before != nil) }
@@ -443,10 +458,27 @@ struct HarnessInspectorContent: View {
         }
     }
 
-    private func draftBlock(_ label: String, _ text: String, color: Color, strike: Bool = false) -> some View {
+    private func responseBlock(_ label: String, _ turn: HarnessTurn, color: Color) -> some View {
+        let citations = HarnessPDFCitation.inAnswer(turn.answer, attachments: turn.attachments ?? [])
+        return draftBlock(label, turn.answer, color: color, citations: citations)
+    }
+
+    private func draftBlock(_ label: String, _ text: String, color: Color, strike: Bool = false,
+                            citations: [HarnessPDFCitation] = []) -> some View {
         VStack(alignment: .leading, spacing: 7) {
             Text(label).font(.caption.weight(.semibold)).foregroundStyle(.secondary)
             Text(text).strikethrough(strike).textSelection(.enabled).fixedSize(horizontal: false, vertical: true)
+            ForEach(citations, id: \.self) { citation in
+                Button {
+                    openCitation(citation)
+                } label: {
+                    Label("\(citation.attachment.fileName) · p. \(citation.page)", systemImage: "doc.richtext")
+                }
+                .buttonStyle(.link)
+                .font(.caption)
+                .help(citation.attachment.path)
+                .disabled(model.isBusy)
+            }
         }
         .padding(12)
         .frame(maxWidth: .infinity, alignment: .leading)
@@ -482,7 +514,7 @@ struct HarnessInspectorContent: View {
                 draftBlock("You", turn.prompt, color: .gray)
                 let label = turn.review?.status == .pending ? "Draft to review" :
                     turn.review?.status == .discarded ? "Discarded draft" : "Accepted draft"
-                draftBlock(label, turn.answer, color: accent)
+                responseBlock(label, turn, color: accent)
                 if !turn.runnerDetails.isEmpty {
                     Text(turn.runnerDetails)
                         .font(.caption).foregroundStyle(.secondary)
@@ -492,10 +524,26 @@ struct HarnessInspectorContent: View {
                         .font(.caption).foregroundStyle(.secondary)
                 }
                 ForEach(turn.attachments ?? [], id: \.path) { item in
-                    Label((item.path as NSString).lastPathComponent, systemImage: "paperclip")
+                    Label(item.fileName, systemImage: "paperclip")
                         .font(.caption).help(item.path)
                 }
             }
+        }
+    }
+
+    private func openCitation(_ citation: HarnessPDFCitation) {
+        let workspace = self.workspace
+        run { _ in
+            guard let workspace else {
+                throw HarnessError.message("Open this drawing from its linked workspace to read the archived PDF.")
+            }
+            let data = try await LocalFolder.withSecurityScopedAccessToContainingFolder(for: workspace.drawing) {
+                try await Task.detached {
+                    try workspace.openPDF(citation)
+                }.value
+            }
+            guard drawingURL == workspace.drawing else { return }
+            pdfPreview = PDFPreview(citation: citation, data: data)
         }
     }
 

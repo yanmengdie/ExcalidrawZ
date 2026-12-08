@@ -13,11 +13,19 @@ import PDFKit
 struct PDFViewerSheet: View {
     let pdfData: Data?
     let fileId: String
+    let title: String?
 
     @Environment(\.dismiss) private var dismiss
     @State private var pdfDocument: PDFDocument?
     @State private var currentPage: Int = 0
     @State private var totalPages: Int = 0
+
+    init(pdfData: Data?, fileId: String, initialPage: Int = 0, title: String? = nil) {
+        self.pdfData = pdfData
+        self.fileId = fileId
+        self.title = title
+        _currentPage = State(initialValue: initialPage)
+    }
 
     var body: some View {
         navigationView {
@@ -59,7 +67,7 @@ struct PDFViewerSheet: View {
                 }
                 
                 ToolbarItem(placement: .principal) {
-                    Text(localizable: .pdfViewerSheetTitle)
+                    (title.map { Text($0) } ?? Text(localizable: .pdfViewerSheetTitle))
                         .font(.headline)
                 }
 #if os(iOS)
@@ -159,6 +167,9 @@ struct PDFViewRepresentable: NSViewRepresentable {
         pdfView.autoScales = true
         pdfView.displayMode = .singlePage
         pdfView.displayDirection = .vertical
+        if currentPage != 0, let page = document.page(at: currentPage) {
+            pdfView.go(to: page)
+        }
 
         // Add page change notification
         NotificationCenter.default.addObserver(

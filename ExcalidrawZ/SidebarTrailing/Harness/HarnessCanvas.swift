@@ -29,6 +29,24 @@ struct HarnessTurn: Codable, Equatable {
     }
 }
 
+struct HarnessPDFCitation: Hashable, Sendable {
+    let attachment: HarnessAttachment
+    let page: Int
+
+    private static let pattern = #/\[([^\[\]\r\n]+) p\.([1-9][0-9]*)\]/#
+
+    static func inAnswer(_ answer: String, attachments: [HarnessAttachment]) -> [Self] {
+        let pdfs = Dictionary(grouping: Set(attachments.filter(\.isPDF)), by: \.fileName)
+        var seen = Set<Self>()
+        return answer.matches(of: pattern).compactMap { match in
+            guard let files = pdfs[String(match.output.1)], files.count == 1,
+                  let file = files.first, let page = Int(match.output.2) else { return nil }
+            let citation = Self(attachment: file, page: page)
+            return seen.insert(citation).inserted ? citation : nil
+        }
+    }
+}
+
 struct HarnessReview: Codable, Equatable {
     enum Status: String, Codable {
         case pending, accepted, discarded

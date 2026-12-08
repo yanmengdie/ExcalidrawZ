@@ -1,13 +1,17 @@
 #if os(macOS)
 import CryptoKit
 import Foundation
+import PDFKit
 
-struct HarnessAttachment: Codable, Equatable, Sendable {
+struct HarnessAttachment: Codable, Hashable, Sendable {
     let path: String
     let digest: String
 
+    var fileName: String { (path as NSString).lastPathComponent }
+    var isPDF: Bool { (fileName as NSString).pathExtension.lowercased() == "pdf" }
+
     var isImage: Bool {
-        ["png", "jpeg", "jpg"].contains((path as NSString).pathExtension.lowercased())
+        ["png", "jpeg", "jpg"].contains((fileName as NSString).pathExtension.lowercased())
     }
 }
 
@@ -46,6 +50,25 @@ struct HarnessAssets: Sendable {
     }
 
     func open(_ reference: HarnessAttachment) throws -> (card: HarnessCard, image: Data?) {
+        let (target, bytes) = try read(reference)
+        return (try HarnessCard.read(target, bytes: bytes), reference.isImage ? bytes : nil)
+    }
+
+    func openPDF(_ citation: HarnessPDFCitation) throws -> Data {
+        guard citation.attachment.isPDF else {
+            throw HarnessError.message("This citation does not refer to a PDF.")
+        }
+        let (_, bytes) = try read(citation.attachment)
+        guard let document = PDFDocument(data: bytes), !document.isLocked else {
+            throw HarnessError.message("The archived PDF could not be opened.")
+        }
+        guard citation.page > 0, citation.page <= document.pageCount else {
+            throw HarnessError.message("Page \(citation.page) does not exist in \(citation.attachment.fileName).")
+        }
+        return bytes
+    }
+
+    private func read(_ reference: HarnessAttachment) throws -> (URL, Data) {
         let target = try url(for: reference)
         let values = try target.resourceValues(forKeys: [.isRegularFileKey, .fileSizeKey])
         guard values.isRegularFile == true, let size = values.fileSize, size <= 25_000_000 else {
@@ -55,7 +78,7 @@ struct HarnessAssets: Sendable {
         guard bytes.count <= 25_000_000, Self.digest(bytes) == reference.digest else {
             throw HarnessError.message("The archived attachment changed. Attach the new version explicitly.")
         }
-        return (try HarnessCard.read(target, bytes: bytes), reference.isImage ? bytes : nil)
+        return (target, bytes)
     }
 
     func writeThread(_ thread: HarnessCard, replacing previous: HarnessCard?) throws {

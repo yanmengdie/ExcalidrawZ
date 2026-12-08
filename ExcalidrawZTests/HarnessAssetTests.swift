@@ -1,4 +1,7 @@
 #if os(macOS)
+import AppKit
+import CryptoKit
+import PDFKit
 import XCTest
 @testable import ExcalidrawZ
 
@@ -42,6 +45,50 @@ final class HarnessAssetTests: XCTestCase {
         let workspace = HarnessAssets(drawing: root.appendingPathComponent("main.excalidraw"), root: root)
         XCTAssertThrowsError(try workspace.archive(source))
         XCTAssertEqual(try fm.contentsOfDirectory(atPath: outside.path), [])
+    }
+
+    func testPDFCitationsMatchOnlyUnambiguousAttachmentsFromTheTurn() {
+        let pdf = HarnessAttachment(path: "assets/one/Review notes.pdf", digest: "one")
+        let another = HarnessAttachment(path: "assets/two/Review notes.pdf", digest: "two")
+        let text = HarnessAttachment(path: "assets/three/Review notes.txt", digest: "three")
+        let answer = """
+            [Review notes.pdf p.3] [Review notes.pdf p.3] [Review notes.pdf p.1]
+            [Review notes.pdf p.0] [Review notes.txt p.1] [Different.pdf p.3]
+            """
+        XCTAssertEqual(HarnessPDFCitation.inAnswer(answer, attachments: [text, pdf, pdf]), [
+            HarnessPDFCitation(attachment: pdf, page: 3),
+            HarnessPDFCitation(attachment: pdf, page: 1)
+        ])
+        XCTAssertTrue(HarnessPDFCitation.inAnswer(answer, attachments: [pdf, another]).isEmpty)
+    }
+
+    func testOpenPDFCitationReadsVerifiedAssetAndRejectsMissingPage() throws {
+        let fm = FileManager.default
+        let root = fm.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try fm.createDirectory(at: root, withIntermediateDirectories: true)
+        defer { try? fm.removeItem(at: root) }
+
+        let document = PDFDocument()
+        let image = NSImage(size: NSSize(width: 20, height: 20), flipped: false) { rect in
+            NSColor.white.setFill()
+            NSBezierPath(rect: rect).fill()
+            return true
+        }
+        for index in 0..<3 {
+            try document.insert(XCTUnwrap(PDFPage(image: image)), at: index)
+        }
+        let data = try XCTUnwrap(document.dataRepresentation())
+        let digest = SHA256.hash(data: data).map { String(format: "%02x", $0) }.joined()
+        let attachment = HarnessAttachment(path: "assets/\(digest)/Notes.pdf", digest: digest)
+        let asset = root.appendingPathComponent(attachment.path)
+        try fm.createDirectory(at: asset.deletingLastPathComponent(), withIntermediateDirectories: true)
+        try data.write(to: asset)
+        let workspace = HarnessAssets(drawing: root.appendingPathComponent("main.excalidraw"), root: root)
+        let citation = HarnessPDFCitation(attachment: attachment, page: 3)
+        XCTAssertEqual(try workspace.openPDF(citation), data)
+        XCTAssertThrowsError(try workspace.openPDF(HarnessPDFCitation(attachment: attachment, page: 4)))
+        try Data("changed".utf8).write(to: asset)
+        XCTAssertThrowsError(try workspace.openPDF(citation))
     }
 
     func testTranscriptPreservesExternalEdits() throws {
