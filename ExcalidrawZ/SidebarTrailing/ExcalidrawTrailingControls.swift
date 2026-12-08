@@ -130,6 +130,17 @@ struct ExcalidrawTrailingControls: View {
     var body: some View {
         if shouldShowControls {
             VStack(alignment: .trailing, spacing: controlSpacing) {
+#if os(macOS)
+                if fileState.currentActiveFile?.supportsHarness == true {
+                    InspectorTabButton(
+                        tab: .harness,
+                        icon: .sparkles,
+                        title: "Canvas AI",
+                        isDisabled: fileState.currentActiveFileIsInTrash
+                    )
+                    .keyboardShortcut("k", modifiers: .command)
+                }
+#endif
                 InspectorTabButton(
                     tab: .preference,
                     icon: .sliderHorizontal3,

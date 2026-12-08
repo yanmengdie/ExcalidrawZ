@@ -1,0 +1,319 @@
+((command, input) => {
+    const helper = window.excalidrawZHelper;
+    const api = helper?._api;
+    if (!api || api.getAppState().viewModeEnabled) {
+        throw new Error("Open an editable canvas first.");
+    }
+
+    const elements = api.getSceneElements();
+    const byID = new Map(elements.map(element => [element.id, element]));
+    const selection = new Set(helper.getSelectedElementIds());
+    const metadata = element => element?.customData?.myDrawHarness;
+    const textOf = element => element?.originalText ?? element?.text ?? "";
+    const cards = new Map();
+    const textCards = new Map();
+    const frameCards = new Map();
+    function fingerprint(text) {
+        let hash = 2166136261;
+        for (let index = 0; index < text.length; index++) {
+            hash = Math.imul(hash ^ text.charCodeAt(index), 16777619);
+        }
+        return [text.length, (hash >>> 0).toString(16)].join("-");
+    }
+
+    for (const element of elements) {
+        const meta = metadata(element);
+        if (!meta || !["material", "excerpt", "anchor", "output"].includes(meta.kind)) continue;
+        const label = element.boundElements?.find(binding => binding.type === "text");
+        const labelElement = byID.get(label?.id);
+        const labelText = textOf(labelElement);
+        if (labelElement) textCards.set(labelElement.id, element.id);
+        const body = labelText !== meta.label && labelElement && meta.kind !== "anchor"
+            ? labelText : (meta.body ?? "");
+        const signature = fingerprint(JSON.stringify([meta.title, body, meta.pages, meta.page]));
+        cards.set(element.id, { ...meta, id: element.id, body, signature });
+        if (element.frameId) {
+            if (!frameCards.has(element.frameId)) frameCards.set(element.frameId, []);
+            frameCards.get(element.frameId).push(element.id);
+        }
+    }
+
+    const incoming = new Map();
+    for (const element of elements) {
+        if (element.type !== "arrow" || !element.startBinding || !element.endBinding) continue;
+        const start = element.startBinding.elementId;
+        const end = element.endBinding.elementId;
+        if (!byID.has(start) || !byID.has(end) || !element.endArrowhead) continue;
+        if (!incoming.has(end)) incoming.set(end, []);
+        incoming.get(end).push(start);
+    }
+
+    function contextFor(seed, depth) {
+        const distances = new Map(seed.map(id => [id, 0]));
+        const queue = [...distances.keys()];
+        for (let index = 0; index < queue.length; index++) {
+            const id = queue[index];
+            const distance = distances.get(id);
+            if (distance >= depth) continue;
+            for (const parent of incoming.get(id) ?? []) {
+                if (distances.has(parent)) continue;
+                distances.set(parent, distance + 1);
+                queue.push(parent);
+            }
+        }
+        const scope = queue.flatMap(id => [id, ...(frameCards.get(id) ?? [])]);
+        const result = new Set(scope.filter(id => cards.get(id)?.kind !== "anchor" && cards.has(id)));
+        for (const card of cards.values()) {
+            if (card.pinned) result.add(card.id);
+        }
+        return [...result];
+    }
+
+    const stale = new Set();
+    const dependents = new Map();
+    for (const card of cards.values()) {
+        if (card.kind !== "output") continue;
+        for (const [parent, signature] of Object.entries(card.dependencies ?? {})) {
+            if (cards.get(parent)?.signature !== signature) stale.add(card.id);
+            if (!dependents.has(parent)) dependents.set(parent, []);
+            dependents.get(parent).push(card.id);
+        }
+    }
+    for (const id of stale) {
+        for (const child of dependents.get(id) ?? []) stale.add(child);
+    }
+
+    function id() {
+        return "harness-" + Array.from(crypto.getRandomValues(new Uint32Array(4)), value => value.toString(16).padStart(8, "0")).join("");
+    }
+
+    const palettes = {
+        material: ["#3b6c8d", "#edf6fd"],
+        excerpt: ["#8a661f", "#fff4d8"],
+        anchor: ["#6950a6", "#f1eafd"],
+        output: ["#297366", "#e6f6ee"]
+    };
+
+    function makeCard(card, x, y, width, height) {
+        const [strokeColor, backgroundColor] = card.pinned ? palettes.anchor :
+            card.fileType === "PDF" ? palettes.excerpt : palettes[card.kind];
+        const prefix = card.kind === "anchor" ? "✦" : card.page ? "PDF · p." + card.page :
+            card.pinned ? "PINNED" : (card.fileType ?? "NOTE");
+        const summary = card.preview ?? "";
+        const title = card.title.length > 44 ? card.title.slice(0, 42) + "…" : card.title;
+        const label = card.kind === "output" ? summary :
+            prefix + "\n" + title + (summary ? "\n\n" + summary : "");
+        return {
+            id: card.id || id(), x, y, width, height, type: "rectangle",
+            strokeColor, backgroundColor, fillStyle: "solid", strokeWidth: 1.5,
+            roughness: 0, roundness: { type: 3 },
+            customData: { myDrawHarness: { ...card, label } },
+            label: { text: label, fontFamily: card.kind === "anchor" ? 5 : 6, fontSize: 17, strokeColor: "#20364a" }
+        };
+    }
+
+    function wire(source, target, dashed = false) {
+        const x = source.x + source.width + 4;
+        const y = source.y + source.height / 2;
+        const dx = target.x - x - 4;
+        const dy = target.y + target.height / 2 - y;
+        return {
+            id: id(), type: "arrow", x, y, width: Math.abs(dx), height: Math.abs(dy),
+            points: [[0, 0], [dx, dy]], start: { id: source.id }, end: { id: target.id },
+            strokeColor: dashed ? "#538b7d" : "#7761b0", strokeWidth: 1.5,
+            strokeStyle: dashed ? "dashed" : "solid", roughness: 0
+        };
+    }
+
+    function placeRightOfScene() {
+        const app = api.getAppState();
+        const x = elements.length ? Math.max(...elements.map(item => item.x + item.width)) + 92 : 0;
+        const y = elements.length ? Math.min(...elements.map(item => item.y)) : 0;
+        return { x: Math.max(x, -app.scrollX + 80), y };
+    }
+
+    function insert(skeletons, focusIDs) {
+        const additions = helper.createElements(skeletons, { regenerateIds: false });
+        helper.addElements(additions, { captureUpdate: "IMMEDIATELY" });
+        if (focusIDs.length) {
+            helper.focusElements(focusIDs, {
+                mode: "fitContent", canvasOffsets: { top: 85, right: 60, bottom: 55, left: 84 }
+            });
+        }
+    }
+
+    switch (command) {
+        case "read": {
+            const selected = [...new Set([...selection].flatMap(id => [textCards.get(id) ?? id, ...(frameCards.get(id) ?? [])]))];
+            const target = selected.length === 1 ? byID.get(selected[0]) : null;
+            const editableText = target?.type === "text" && !target.containerId
+                ? { id: target.id, body: textOf(target), sample: target.customData?.myDrawSampleText === true } : null;
+            return {
+                cards: [...cards.values()].map(card => ({ ...card, stale: stale.has(card.id) })),
+                selected, context: contextFor(selected, input.depth),
+                editableText,
+                selectedDrawing: elements.filter(element =>
+                    selection.has(element.id) && !cards.has(element.id) && !textCards.has(element.id)
+                        && !frameCards.has(element.id)
+                ).map(element => ({
+                    id: element.id, type: element.type, x: element.x, y: element.y,
+                    width: element.width, height: element.height, text: element.text,
+                    start: element.startBinding?.elementId, end: element.endBinding?.elementId
+                }))
+            };
+        }
+
+        case "snapshot": {
+            const ids = new Set(input.ids);
+            const selected = elements.filter(element => ids.has(element.id));
+            if (!selected.length) throw new Error("The selected drawing was removed.");
+            const width = Math.max(...selected.map(element => element.x + element.width))
+                - Math.min(...selected.map(element => element.x));
+            const height = Math.max(...selected.map(element => element.y + element.height))
+                - Math.min(...selected.map(element => element.y));
+            return helper.exportElementsToBlob(selected, api.getFiles(), {
+                mimeType: "image/png", exportPadding: 40, withBackground: true,
+                exportScale: Math.min(1, 1536 / (Math.max(width, height) + 80))
+            }).then(result => result.blobData);
+        }
+
+        case "materials": {
+            const { x, y } = placeRightOfScene();
+            const materials = input.cards.map((card, index) => makeCard(card, x, y + 158 * index, 280, 124));
+            insert(materials, materials.map(card => card.id));
+            return materials.map(card => card.id);
+        }
+
+        case "demo": {
+            const { x, y } = placeRightOfScene();
+            const materials = input.cards.map((card, index) => makeCard(card, x, y + 157 * index, 280, 124));
+            const anchor = makeCard(input.anchor, x + 421, y + 164, 216, 105);
+            const intro = {
+                id: id(), type: "text", text: input.editable, x: x + 418, y: y + 355,
+                width: 246, autoResize: false, fontFamily: 5, fontSize: 17, strokeColor: "#526177",
+                customData: { myDrawSampleText: true }
+            };
+            insert([...materials, anchor, intro, ...materials.map(card => wire(card, anchor))],
+                [...materials.map(card => card.id), anchor.id, intro.id]);
+            helper.setSelectedElementIds([anchor.id]);
+            return anchor.id;
+        }
+
+        case "select": {
+            const target = byID.get(input.id);
+            if (!target) throw new Error("This card was removed from the canvas.");
+            helper.focusElements([target.id], { mode: "center" });
+            helper.setSelectedElementIds([target.id]);
+            return true;
+        }
+
+        case "pin": {
+            const card = byID.get(input.id);
+            const meta = metadata(card);
+            if (!meta || !["material", "excerpt"].includes(meta.kind)) {
+                throw new Error("Select a material or PDF excerpt first.");
+            }
+            const pinned = !meta.pinned;
+            helper.updateElements([{
+                id: card.id,
+                updates: { customData: { ...card.customData, myDrawHarness: { ...meta, pinned } },
+                    strokeColor: pinned ? "#7650a6" : palettes[meta.kind][0], strokeWidth: pinned ? 2.5 : 1.5 }
+            }]);
+            return true;
+        }
+
+        case "accept": {
+            const parent = byID.get(input.parentID);
+            const previous = cards.get(input.anchor.id);
+            if (input.existingAnchor && previous?.kind !== "anchor") {
+                throw new Error("The thread was removed. Select another card and generate again.");
+            }
+            for (const [parentID, signature] of Object.entries(input.output?.dependencies ?? {})) {
+                if (cards.get(parentID)?.signature !== signature ||
+                    stale.has(parentID) !== input.staleSources.includes(parentID)) {
+                    throw new Error("The source material changed. Generate a new proposal.");
+                }
+            }
+
+            const all = api.getSceneElementsIncludingDeleted();
+            const { x, y } = placeRightOfScene();
+            const anchor = previous ? byID.get(previous.id) : makeCard(input.anchor, x, parent?.y ?? y, 216, 105);
+            const additions = previous ? [] : [anchor];
+            const patch = new Map();
+            const links = [];
+            if (!previous) {
+                for (const sourceId of Object.keys(input.output.dependencies ?? {})) {
+                    if (!cards.get(sourceId)?.pinned) links.push(wire(byID.get(sourceId), anchor));
+                }
+            }
+            if (previous) {
+                patch.set(previous.id, { customData: { ...anchor.customData, myDrawHarness: {
+                    ...metadata(anchor), turns: input.anchor.turns
+                } } });
+            }
+            if (input.rewrite) {
+                const target = byID.get(input.rewrite.id);
+                if (target?.type !== "text" || target.containerId || textOf(target) !== input.rewrite.body) {
+                    throw new Error("The original text changed. Generate a new proposal.");
+                }
+                const [text] = helper.createElements([{
+                    ...target, text: input.replacement, originalText: input.replacement,
+                    width: target.autoResize ? undefined : target.width,
+                    height: undefined, autoResize: target.autoResize
+                }], { regenerateIds: false });
+                patch.set(target.id, {
+                    text: text.text, originalText: text.originalText, width: text.width, height: text.height
+                });
+            } else {
+                const output = makeCard(input.output, Math.max(x, anchor.x + anchor.width + 104),
+                    anchor.y, 350, 162);
+                additions.push(output, {
+                    id: id(), type: "frame", name: input.output.title, children: [output.id],
+                    x: output.x - 16, y: output.y - 16, width: output.width + 32, height: output.height + 32
+                });
+                links.push(wire(anchor, output, true));
+            }
+
+            const converted = helper.createElements(additions, { regenerateIds: false });
+            const newElements = new Map(converted.map(element => [element.id, element]));
+            for (const { start, end, ...skeleton } of links) {
+                const [arrow] = helper.createElements([skeleton], { regenerateIds: false });
+                arrow.startBinding = { elementId: start.id, fixedPoint: [1, 0.5], mode: "orbit" };
+                arrow.endBinding = { elementId: end.id, fixedPoint: [0, 0.5], mode: "orbit" };
+                for (const endpoint of [start.id, end.id]) {
+                    const newElement = newElements.get(endpoint);
+                    const updates = newElement ?? patch.get(endpoint) ?? {};
+                    updates.boundElements = [
+                        ...(updates.boundElements ?? byID.get(endpoint)?.boundElements ?? []),
+                        { id: arrow.id, type: "arrow" }
+                    ];
+                    if (!newElement) patch.set(endpoint, updates);
+                }
+                converted.push(arrow);
+            }
+
+            helper.replaceAllElements([...applyPatches(all, patch), ...converted]);
+            const targetID = input.rewrite?.id ?? input.output.id;
+            helper.focusElements([...Object.keys(input.output.dependencies ?? {}), anchor.id, targetID], {
+                mode: "fitContent", canvasOffsets: { top: 85, right: 60, bottom: 55, left: 84 }
+            });
+            helper.setSelectedElementIds([anchor.id]);
+            return targetID;
+        }
+
+        default:
+            throw new Error("Unknown canvas action.");
+    }
+
+    function applyPatches(all, updates) {
+        return all.map(element => {
+            const patch = updates.get(element.id);
+            if (!patch) return element;
+            return {
+                ...element, ...patch, version: element.version + 1,
+                versionNonce: crypto.getRandomValues(new Uint32Array(1))[0],
+                updated: Date.now()
+            };
+        });
+    }
+})

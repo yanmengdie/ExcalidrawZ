@@ -85,6 +85,25 @@ final class ExcalidrawFileTests: XCTestCase {
         XCTAssertEqual(jsonObject?["type"] as? String, "excalidraw")
     }
 
+    func testNestedCustomDataPreservesPDFPagesAndThreadTurns() throws {
+        let data = Data("""
+            {
+                "myDrawHarness": {
+                    "pages": [{"number": 2, "text": "Reviewer comment"}],
+                    "turns": [{"prompt": "Draft a reply", "sources": ["review.pdf p.2"]}],
+                    "pinned": true
+                }
+            }
+            """.utf8)
+        let decoded = try JSONDecoder().decode([String: AnyCodable].self, from: data)
+        let encoder = JSONEncoder()
+        encoder.outputFormatting = .sortedKeys
+        let expected = try JSONSerialization.data(
+            withJSONObject: JSONSerialization.jsonObject(with: data), options: .sortedKeys
+        )
+        XCTAssertEqual(try encoder.encode(decoded), expected)
+    }
+
     func testLocalDocumentExportPreservesEmbeddedMedia() async throws {
         let image = ExcalidrawFile.ResourceFile(
             mimeType: "image/png",

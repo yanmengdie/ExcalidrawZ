@@ -14,6 +14,9 @@ final class LayoutState: ObservableObject {
         case presentation
         case preference
         case search
+#if os(macOS)
+        case harness
+#endif
 #if DEBUG
         case debug
 #endif

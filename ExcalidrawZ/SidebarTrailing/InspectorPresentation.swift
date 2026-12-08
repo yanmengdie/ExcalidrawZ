@@ -172,6 +172,10 @@ struct InspectorPresentationModifier: ViewModifier {
                 CanvasSettingsInspectorContent()
             case .search:
                 SearchInspectorContent()
+#if os(macOS)
+            case .harness:
+                HarnessInspectorContent().id(fileState.currentActiveFile?.id)
+#endif
 #if DEBUG
             case .debug:
                 EmptyView()
@@ -221,6 +225,10 @@ struct InspectorPresentationModifier: ViewModifier {
                 String(localizable: .canvasPreferencesTitle)
             case .search:
                 String(localizable: .searchButtonTitle)
+#if os(macOS)
+            case .harness:
+                "Canvas AI"
+#endif
 #if DEBUG
             case .debug:
                 "Debug"

@@ -117,6 +117,7 @@ enum AnyCodable: Codable, Hashable, Sendable {
     case int(Int)
     case double(Double)
     case strings([String])
+    case array([AnyCodable])
     case dictinoary([String : AnyCodable])
     case dicArray([String : [AnyCodable]])
     case null
@@ -151,6 +152,10 @@ enum AnyCodable: Codable, Hashable, Sendable {
             self = .dictinoary(v)
             return
         }
+        if let v = try? container.decode([AnyCodable].self) {
+            self = .array(v)
+            return
+        }
         if container.decodeNil() {
             self = .null
             return
@@ -165,6 +170,8 @@ enum AnyCodable: Codable, Hashable, Sendable {
             case .string(let value):
                 try container.encode(value)
             case .strings(let value):
+                try container.encode(value)
+            case .array(let value):
                 try container.encode(value)
             case .int(let value):
                 try container.encode(value)
