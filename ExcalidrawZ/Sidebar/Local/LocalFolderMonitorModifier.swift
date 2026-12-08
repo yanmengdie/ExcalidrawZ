@@ -11,6 +11,12 @@ import ChocofordUI
 import CoreData
 import Logging
 
+#if os(macOS)
+extension Notification.Name {
+    static let harnessCSVDidChange = Notification.Name("harnessCSVDidChange")
+}
+#endif
+
 /// ViewModifier that monitors all LocalFolders for file system and iCloud changes
 /// Should be applied once at the root view level to avoid duplicate monitoring
 struct LocalFolderMonitorModifier: ViewModifier {
@@ -37,6 +43,14 @@ struct LocalFolderMonitorModifier: ViewModifier {
     @State private var registeredFolders: Set<NSManagedObjectID> = []
     @State private var registeringFolders: Set<NSManagedObjectID> = []
     @State private var folderURLs: [NSManagedObjectID: URL] = [:]
+
+    private var monitoredOptions: FolderSyncOptions {
+#if os(macOS)
+        FolderSyncOptions(fileExtensions: ["excalidraw", "csv"])
+#else
+        .default
+#endif
+    }
 
     func body(content: Content) -> some View {
         content
@@ -82,7 +96,7 @@ struct LocalFolderMonitorModifier: ViewModifier {
             do {
                 try await FileSyncCoordinator.shared.addFolder(
                     at: newURL,
-                    options: .default,
+                    options: monitoredOptions,
                     securityScopeBookmarkData: bookmarkData
                 )
                 await MainActor.run {
@@ -125,7 +139,7 @@ struct LocalFolderMonitorModifier: ViewModifier {
                     try await folder.withSecurityScopedURL { scopedURL in
                         try await FileSyncCoordinator.shared.addFolder(
                             at: scopedURL,
-                            options: .default,
+                            options: monitoredOptions,
                             securityScopeBookmarkData: bookmarkData
                         )
                         await MainActor.run {
@@ -182,6 +196,13 @@ struct LocalFolderMonitorModifier: ViewModifier {
             case .statusChanged(let url, _): url.filePath
         }
         
+#if os(macOS)
+        if URL(fileURLWithPath: path).pathExtension.lowercased() == "csv" {
+            if case .statusChanged = event { return }
+            NotificationCenter.default.post(name: .harnessCSVDidChange, object: URL(fileURLWithPath: path))
+            return
+        }
+#endif
         // Only handle .excalidraw files
         guard path.hasSuffix(".excalidraw") else { return }
         

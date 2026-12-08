@@ -15,6 +15,14 @@ struct HarnessAttachment: Codable, Hashable, Sendable {
     }
 }
 
+struct HarnessCSVUpdate: Encodable, Sendable {
+    let id: String
+    let expectedSignature: String
+    let attachment: HarnessAttachment
+    let preview: String?
+    let unavailable: Bool
+}
+
 struct HarnessAssets: Sendable {
     let drawing: URL
     let root: URL
@@ -22,6 +30,45 @@ struct HarnessAssets: Sendable {
     func archive(_ source: URL) throws -> HarnessCard {
         let scoped = source.startAccessingSecurityScopedResource()
         defer { if scoped { source.stopAccessingSecurityScopedResource() } }
+        var card = try archive(source, bytes: readSource(source))
+        card.sourcePath = liveCSVPath(source)
+        return card
+    }
+
+    func liveCSVPath(_ url: URL) -> String? {
+        let base = root.resolvingSymlinksInPath().standardizedFileURL.pathComponents
+        let path = url.deletingLastPathComponent().resolvingSymlinksInPath()
+            .appendingPathComponent(url.lastPathComponent).standardizedFileURL.pathComponents
+        guard url.pathExtension.lowercased() == "csv", path.starts(with: base),
+              path.count > base.count, path[base.count] != "assets" else { return nil }
+        return path.dropFirst(base.count).joined(separator: "/")
+    }
+
+    func updateCSVs(_ cards: [HarnessCard]) -> [HarnessCSVUpdate] {
+        cards.compactMap { card in
+            guard let path = card.sourcePath, let prior = card.attachment,
+                  let signature = card.signature else { return nil }
+            do {
+                let components = path.split(separator: "/", omittingEmptySubsequences: false)
+                guard components.allSatisfy({ !$0.isEmpty && $0 != "." && $0 != ".." }),
+                      components.first != "assets" else { throw HarnessError.message("Invalid CSV path.") }
+                let source = try workspaceURL(components.map(String.init))
+                guard liveCSVPath(source) == path else { throw HarnessError.message("Invalid CSV path.") }
+                let bytes = try readSource(source)
+                guard Self.digest(bytes) != prior.digest || card.sourceUnavailable == true else { return nil }
+                let archived = try archive(source, bytes: bytes)
+                guard let attachment = archived.attachment else { return nil }
+                return HarnessCSVUpdate(id: card.id, expectedSignature: signature, attachment: attachment,
+                                        preview: archived.preview, unavailable: false)
+            } catch {
+                guard card.sourceUnavailable != true else { return nil }
+                return HarnessCSVUpdate(id: card.id, expectedSignature: signature, attachment: prior,
+                                        preview: card.preview, unavailable: true)
+            }
+        }
+    }
+
+    private func readSource(_ source: URL) throws -> Data {
         let values = try source.resourceValues(forKeys: [.isRegularFileKey, .fileSizeKey])
         guard values.isRegularFile == true, let size = values.fileSize, size <= 25_000_000 else {
             throw HarnessError.message("Choose a regular file up to 25 MB.")
@@ -30,6 +77,10 @@ struct HarnessAssets: Sendable {
         guard bytes.count <= 25_000_000 else {
             throw HarnessError.message("Choose a regular file up to 25 MB.")
         }
+        return bytes
+    }
+
+    private func archive(_ source: URL, bytes: Data) throws -> HarnessCard {
         let digest = Self.digest(bytes)
         let reference = HarnessAttachment(path: "assets/\(digest)/\(source.lastPathComponent)", digest: digest)
         let target = try url(for: reference)

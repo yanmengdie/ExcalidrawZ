@@ -33,6 +33,8 @@ final class HarnessInspectorModel: ObservableObject {
         var before: HarnessSelection?
         var targetID: String?
         var format: String
+
+        var isRecompute: Bool { anchor.turns?.last?.review?.outputSignature != nil }
     }
 
     var sources: [HarnessCard] {
@@ -179,6 +181,9 @@ final class HarnessInspectorModel: ObservableObject {
     }
 
     private func resolve(_ cards: [HarnessCard], workspace: HarnessAssets?) async throws -> [(card: HarnessCard, image: Data?)] {
+        if let invalid = cards.first(where: { $0.sourceUnavailable == true }) {
+            throw HarnessError.message("The workspace CSV \(invalid.title) is unavailable.")
+        }
         guard cards.contains(where: { $0.attachment != nil }) else {
             return cards.map { ($0, nil) }
         }
@@ -199,33 +204,74 @@ final class HarnessInspectorModel: ObservableObject {
         }
     }
 
-    func generate(canvas: HarnessCanvas, workspace: HarnessAssets?, runner: HarnessRunner, model: String, effort: HarnessReasoningEffort?) async throws {
-        let instruction = prompt.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !instruction.isEmpty, proposal == nil else { return }
+    func canRecompute(_ output: HarnessCard) -> Bool {
+        let ids = Set(output.dependencies?.keys.map { $0 } ?? [])
+        return proposal == nil && !scene.cards.contains {
+            ids.contains($0.id) && ($0.stale == true || $0.sourceUnavailable == true)
+        }
+    }
+
+    func generate(canvas: HarnessCanvas, workspace: HarnessAssets?, runner: HarnessRunner, model: String,
+                  effort: HarnessReasoningEffort?, recomputing output: HarnessCard? = nil) async throws {
+        guard proposal == nil else { return }
         let displayedScene = scene
         let priorExcluded = excluded
         let priorRewrite = rewrite
         let priorSources = sources
-        try await refresh(canvas)
-        guard displayedScene.selected == scene.selected,
-              displayedScene.context == scene.context,
-              displayedScene.cards.filter({ scene.context.contains($0.id) })
-                == scene.cards.filter({ scene.context.contains($0.id) }),
-              displayedScene.selectedDrawing == scene.selectedDrawing,
-              displayedScene.editableText == scene.editableText, priorSources == sources else {
-            throw HarnessError.message("The canvas changed. Review the updated context and run again.")
+        if let workspace {
+            try await canvas.syncCSVs(in: workspace)
         }
-        let context = sources.filter { !priorExcluded.contains($0.id) }
-        let before = priorRewrite ? scene.editableText : nil
-        let format = tex ? "tex" : "md"
-        let oldAnchor = activeAnchor
+        try await refresh(canvas)
+
+        let context: [HarnessCard]
+        let before: HarnessSelection?
+        let format: String
+        let oldAnchor: HarnessCard?
+        let instruction: String
+        if let output {
+            guard let current = scene.cards.first(where: { $0.id == output.id }),
+                  current.stale == true, current.signature == output.signature,
+                  let anchor = scene.cards.first(where: { $0.id == current.anchorID }),
+                  let dependencies = current.dependencies else {
+                throw HarnessError.message("The draft changed. Select it again before recomputing.")
+            }
+            context = scene.cards.filter { dependencies[$0.id] != nil }
+            guard context.count == dependencies.count else {
+                throw HarnessError.message("A source is missing from the canvas.")
+            }
+            guard canRecompute(current) else {
+                throw HarnessError.message("Recompute the stale upstream draft or restore the missing CSV first.")
+            }
+            let original = anchor.turns?.last { $0.review?.status == .accepted && $0.answer == current.body }
+                ?? anchor.turns?.last { $0.review?.status == .accepted }
+            guard let recipe = current.recipe ?? original?.prompt else {
+                throw HarnessError.message("The original prompt for this draft is unavailable.")
+            }
+            instruction = recipe
+            oldAnchor = anchor
+            before = HarnessSelection(id: current.id, body: current.body)
+            format = current.title.hasSuffix(".tex") ? "tex" : "md"
+        } else {
+            instruction = prompt.trimmingCharacters(in: .whitespacesAndNewlines)
+            guard !instruction.isEmpty else { return }
+            guard displayedScene.selected == scene.selected,
+                  displayedScene.context == scene.context,
+                  displayedScene.selectedDrawing == scene.selectedDrawing,
+                  displayedScene.editableText == scene.editableText, priorSources == sources else {
+                throw HarnessError.message("The canvas changed. Review the updated context and run again.")
+            }
+            context = sources.filter { !priorExcluded.contains($0.id) }
+            before = priorRewrite ? scene.editableText : nil
+            format = tex ? "tex" : "md"
+            oldAnchor = activeAnchor
+        }
         guard oldAnchor?.turns?.last?.review?.status != .pending else {
             throw HarnessError.message("Review or discard the pending draft before continuing this thread.")
         }
         var anchor = oldAnchor ?? HarnessCard(kind: .anchor,
             title: HarnessCard.excerptPreview(instruction, limit: 25), body: "")
         let modelName = model.trimmingCharacters(in: .whitespacesAndNewlines)
-        let drawing = scene.selectedDrawing
+        let drawing = output == nil ? scene.selectedDrawing : []
         let resolved = try await resolve(context, workspace: workspace)
         var images = resolved.compactMap(\.image).map { $0.base64EncodedString() }
         if runner.supportsImage, includeDrawing, !drawing.isEmpty {
@@ -260,14 +306,16 @@ final class HarnessInspectorModel: ObservableObject {
             Cite PDF evidence with [filename p.N] only when the supplied passage supports it. Never invent results or references.
             """
         ]
-        for turn in anchor.turns ?? [] {
+        for turn in output == nil ? (anchor.turns ?? []) : [] {
             messages.append("USER\n\(turn.prompt)")
             messages.append("ASSISTANT\n\(turn.answer)")
         }
+        let refreshInstruction = output == nil ? "" :
+            "\nUse the most recent source values below. The old draft is supplied only for comparison."
         messages.append("""
             USER
             Request:
-            \(instruction)\(currentText)
+            \(instruction)\(refreshInstruction)\(currentText)
 
             Canvas material:
             \(materials)
@@ -291,7 +339,8 @@ final class HarnessInspectorModel: ObservableObject {
             }
         }
         let review = HarnessReview(format: format, before: before, signatures: signatures,
-                                  staleSources: context.filter { $0.stale == true }.map(\.id))
+                                  staleSources: context.filter { $0.stale == true }.map(\.id),
+                                  outputSignature: output?.signature)
         anchor.turns = (anchor.turns ?? []) + [HarnessTurn(prompt: instruction, answer: answer,
             sources: context.map(\.sourceName), attachments: references,
             runner: runner.rawValue, model: modelName.isEmpty ? nil : modelName, effort: effort, review: review)]
@@ -313,6 +362,9 @@ final class HarnessInspectorModel: ObservableObject {
 
     func finishReview(canvas: HarnessCanvas, workspace: HarnessAssets?, accept: Bool, overwrite: Bool = false) async throws {
         guard let proposal, let index = proposal.anchor.turns?.indices.last else { return }
+        if accept, let workspace {
+            try await canvas.syncCSVs(in: workspace)
+        }
         var anchor = proposal.anchor
         anchor.turns?[index].review?.status = accept ? .accepted : .discarded
         try await persist(proposal, anchor: anchor, previous: proposal.anchor, workspace: workspace,
@@ -321,7 +373,8 @@ final class HarnessInspectorModel: ObservableObject {
         prompt = ""
         attachedIDs.removeAll()
         rewrite = false
-        status = accept ? (overwrite ? "Replaced the selected text." : "Added a draft to the canvas.") : "Draft discarded. Conversation saved."
+        status = accept ? (proposal.isRecompute ? "Applied the recomputed draft." :
+            overwrite ? "Replaced the selected text." : "Added a draft to the canvas.") : "Draft discarded. Conversation saved."
         try await refresh(canvas)
     }
 
@@ -334,18 +387,24 @@ final class HarnessInspectorModel: ObservableObject {
             let parentID: String?
             let output: HarnessCard
             let rewrite: HarnessSelection?
+            let outputSignature: String?
             let replacement: String
             let staleSources: [String]
         }
         let review = anchor.turns?.last?.review
-        let title = proposal.format == "tex" ? "Research draft.tex" : "Research draft.md"
-        let output = HarnessCard(kind: .output, title: title, body: proposal.answer,
+        let updating = review?.outputSignature != nil && applyOutput
+        let target = updating ? scene.cards.first { $0.id == review?.before?.id } : nil
+        let name = anchor.title.replacingOccurrences(of: "/", with: "–").replacingOccurrences(of: ":", with: "")
+        let title = target?.title ?? "\(name).\(proposal.format)"
+        var output = HarnessCard(kind: .output, title: title, body: proposal.answer,
             preview: HarnessCard.excerptPreview(proposal.answer, limit: 240), anchorID: anchor.id,
-            dependencies: review?.signatures)
+            recipe: anchor.turns?.last?.prompt, dependencies: review?.signatures)
+        if updating, let id = review?.before?.id { output.id = id }
         let _: String = try await canvas.call(applyOutput ? "accept" : "saveThread", Commit(
             anchor: anchor, existingAnchor: previous != nil, expectedTurnCount: previous?.turns?.count ?? 0,
-            parentID: proposal.targetID, output: output, rewrite: overwrite ? proposal.before : nil,
-            replacement: proposal.answer, staleSources: review?.staleSources ?? []
+            parentID: proposal.targetID, output: output, rewrite: overwrite && !updating ? proposal.before : nil,
+            outputSignature: updating ? review?.outputSignature : nil, replacement: proposal.answer,
+            staleSources: review?.staleSources ?? []
         ), mutates: true)
         if let workspace {
             do {

@@ -263,9 +263,7 @@ actor MacOSFileSystemMonitor: FileSystemMonitorProtocol {
         // Check file extension filter
         guard !options.fileExtensions.isEmpty else { return true }
 
-        return options.fileExtensions.contains { ext in
-            path.hasSuffix(".\(ext)")
-        }
+        return options.fileExtensions.contains(URL(fileURLWithPath: path).pathExtension.lowercased())
     }
 }
 #endif

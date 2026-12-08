@@ -110,6 +110,7 @@ struct HarnessInspectorContent: View {
                     } else if let proposal = model.proposal {
                         proposalView(proposal)
                     } else {
+                        staleDrafts
                         composer
                         if let anchor = model.activeAnchor, let turns = anchor.turns, !turns.isEmpty {
                             thread(turns)
@@ -189,6 +190,40 @@ struct HarnessInspectorContent: View {
                 ProgressView().controlSize(.mini).padding(.bottom, 3).padding(.trailing, 16)
             }
         }
+    }
+
+    private var staleDrafts: some View {
+        ForEach(model.scene.cards.filter { $0.kind == .output && $0.stale == true }) { card in
+            VStack(alignment: .leading, spacing: 6) {
+                HStack {
+                    Text(card.title).lineLimit(1)
+                    Spacer()
+                    Label("Stale", systemImage: "exclamationmark.triangle")
+                        .foregroundStyle(.orange)
+                }
+                recomputeButton(card)
+            }
+            .font(.subheadline)
+            .padding(8)
+            .background(.orange.opacity(0.08), in: RoundedRectangle(cornerRadius: 6))
+        }
+    }
+
+    private func recomputeButton(_ card: HarnessCard) -> some View {
+        Button("Sync & recompute") {
+            let runner = self.runner
+            let name = runnerModel.wrappedValue
+            let effort = HarnessReasoningEffort(rawValue: runnerEffort.wrappedValue)
+            let workspace = self.workspace
+            run {
+                try await model.generate(canvas: $0, workspace: workspace, runner: runner, model: name,
+                                         effort: effort, recomputing: card)
+                model.showMaterials = false
+            }
+        }
+        .disabled(model.isBusy || !model.canRecompute(card))
+        .accessibilityLabel("Sync & recompute \(card.title)")
+        .help(model.canRecompute(card) ? "Generate a proposal from the latest sources" : "Update the upstream sources first")
     }
 
     private var composer: some View {
@@ -413,23 +448,8 @@ struct HarnessInspectorContent: View {
             Text(card.body).textSelection(.enabled)
             if card.kind == .output {
                 Button("Save file…") { run { _ in try await model.save(text: card.body, name: card.title) } }
-                if card.stale == true {
-                    if let anchorID = card.anchorID,
-                       let anchor = model.scene.cards.first(where: { $0.id == anchorID }),
-                       let turn = anchor.turns?.last {
-                        Button("Refresh from sources…") {
-                            run { canvas in
-                                let _: Bool = try await canvas.call("select", ["id": anchorID])
-                                try await model.refresh(canvas)
-                                model.prompt = turn.prompt
-                                model.tex = card.title.hasSuffix(".tex")
-                                model.showMaterials = false
-                            }
-                        }
-                    } else {
-                        Text("A source has changed. Select the updated sources to generate a new draft.")
-                            .font(.caption).foregroundStyle(.secondary)
-                    }
+                if let current = model.scene.cards.first(where: { $0.id == card.id }), current.stale == true {
+                    recomputeButton(current)
                 }
             }
         }
@@ -437,7 +457,7 @@ struct HarnessInspectorContent: View {
 
     private func proposalView(_ proposal: HarnessInspectorModel.Proposal) -> some View {
         VStack(alignment: .leading, spacing: 12) {
-            Label("Review draft", systemImage: "checkmark.bubble")
+            Label(proposal.isRecompute ? "Review changes" : "Review draft", systemImage: "checkmark.bubble")
                 .font(.system(size: 20, weight: .semibold))
             ForEach(proposal.sources) { source in
                 Text(source.sourceName).font(.caption).foregroundStyle(.secondary)
@@ -448,7 +468,8 @@ struct HarnessInspectorContent: View {
             if let turn = proposal.anchor.turns?.last {
                 responseBlock(proposal.before == nil ? "Draft" : "Proposed", turn, color: .green)
             }
-            Button(proposal.before == nil ? "Add to canvas" : "Replace selected text") {
+            Button(proposal.isRecompute ? "Apply changes" :
+                proposal.before == nil ? "Add to canvas" : "Replace selected text") {
                 let workspace = self.workspace
                 run { try await model.finishReview(canvas: $0, workspace: workspace, accept: true, overwrite: proposal.before != nil) }
             }
@@ -457,7 +478,7 @@ struct HarnessInspectorContent: View {
             .disabled(model.isBusy)
 
             HStack {
-                if proposal.before != nil {
+                if proposal.before != nil && !proposal.isRecompute {
                     Button("Add as new draft") {
                         let workspace = self.workspace
                         run { try await model.finishReview(canvas: $0, workspace: workspace, accept: true) }

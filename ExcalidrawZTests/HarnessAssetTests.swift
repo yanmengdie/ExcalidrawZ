@@ -47,6 +47,40 @@ final class HarnessAssetTests: XCTestCase {
         XCTAssertEqual(try fm.contentsOfDirectory(atPath: outside.path), [])
     }
 
+    func testWorkspaceCSVSyncKeepsHistoricalVersionsAndHandlesMissingSource() throws {
+        let fm = FileManager.default
+        let root = fm.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try fm.createDirectory(at: root, withIntermediateDirectories: true)
+        defer { try? fm.removeItem(at: root) }
+
+        let source = root.appendingPathComponent("results.csv")
+        let before = Data("run,f1\nsparse,88.1%\n".utf8)
+        let after = Data("run,f1\nsparse,91.4%\n".utf8)
+        try before.write(to: source)
+        let workspace = HarnessAssets(drawing: root.appendingPathComponent("main.excalidraw"), root: root)
+        var card = try workspace.archive(source)
+        card.signature = "original"
+        let oldAttachment = try XCTUnwrap(card.attachment)
+        XCTAssertEqual(card.sourcePath, "results.csv")
+        XCTAssertTrue(workspace.updateCSVs([card]).isEmpty)
+        XCTAssertNil(workspace.liveCSVPath(root.appendingPathComponent(oldAttachment.path)))
+
+        try after.write(to: source, options: .atomic)
+        let update = try XCTUnwrap(workspace.updateCSVs([card]).first)
+        XCTAssertEqual(update.expectedSignature, "original")
+        XCTAssertFalse(update.unavailable)
+        XCTAssertNotEqual(update.attachment, oldAttachment)
+        XCTAssertEqual(try Data(contentsOf: root.appendingPathComponent(oldAttachment.path)), before)
+        XCTAssertEqual(try Data(contentsOf: root.appendingPathComponent(update.attachment.path)), after)
+
+        try fm.removeItem(at: source)
+        let missing = try XCTUnwrap(workspace.updateCSVs([card]).first)
+        XCTAssertTrue(missing.unavailable)
+        XCTAssertEqual(missing.attachment, oldAttachment)
+        card.sourceUnavailable = true
+        XCTAssertTrue(workspace.updateCSVs([card]).isEmpty)
+    }
+
     func testPDFCitationsMatchOnlyUnambiguousAttachmentsFromTheTurn() {
         let pdf = HarnessAttachment(path: "assets/one/Review notes.pdf", digest: "one")
         let another = HarnessAttachment(path: "assets/two/Review notes.pdf", digest: "two")

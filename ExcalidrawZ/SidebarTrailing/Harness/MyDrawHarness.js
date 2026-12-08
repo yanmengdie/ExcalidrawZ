@@ -10,6 +10,7 @@
     const selection = new Set(helper.getSelectedElementIds());
     const metadata = element => element?.customData?.myDrawHarness;
     const textOf = element => element?.originalText ?? element?.text ?? "";
+    const labelOf = element => byID.get(element.boundElements?.find(binding => binding.type === "text")?.id);
     const cards = new Map();
     const textCards = new Map();
     const frameCards = new Map();
@@ -21,17 +22,29 @@
         return [text.length, (hash >>> 0).toString(16)].join("-");
     }
 
+    function signatureOf(card, legacy = false) {
+        const attachment = card.attachment && (legacy
+            ? { digest: card.attachment.digest, path: card.attachment.path }
+            : { path: card.attachment.path, digest: card.attachment.digest });
+        const fields = [card.title, card.body, card.pages, card.page, attachment];
+        if (card.sourceUnavailable) fields.push("unavailable");
+        return fingerprint(JSON.stringify(fields));
+    }
+
+    const stalePrefix = "⚠ Stale\n";
+
     for (const element of elements) {
         const meta = metadata(element);
         if (!meta || !["material", "excerpt", "anchor", "output"].includes(meta.kind)) continue;
-        const label = element.boundElements?.find(binding => binding.type === "text");
-        const labelElement = byID.get(label?.id);
+        const labelElement = labelOf(element);
         const labelText = textOf(labelElement);
         if (labelElement) textCards.set(labelElement.id, element.id);
+        const editedLabel = meta.badge && labelText.startsWith(stalePrefix)
+            ? labelText.slice(stalePrefix.length) : labelText;
         const body = labelText !== meta.label && labelElement && meta.kind !== "anchor"
-            ? labelText : (meta.body ?? "");
-        const signature = fingerprint(JSON.stringify([meta.title, body, meta.pages, meta.page, meta.attachment]));
-        cards.set(element.id, { ...meta, id: element.id, body, signature });
+            ? editedLabel : (meta.body ?? "");
+        const card = { ...meta, id: element.id, body };
+        cards.set(element.id, { ...card, signature: signatureOf(card) });
         if (element.frameId) {
             if (!frameCards.has(element.frameId)) frameCards.set(element.frameId, []);
             frameCards.get(element.frameId).push(element.id);
@@ -69,19 +82,27 @@
         return [...result];
     }
 
-    const stale = new Set();
-    const dependents = new Map();
-    for (const card of cards.values()) {
-        if (card.kind !== "output") continue;
-        for (const [parent, signature] of Object.entries(card.dependencies ?? {})) {
-            if (cards.get(parent)?.signature !== signature) stale.add(card.id);
-            if (!dependents.has(parent)) dependents.set(parent, []);
-            dependents.get(parent).push(card.id);
+    function staleCards() {
+        const stale = new Set();
+        const dependents = new Map();
+        for (const card of cards.values()) {
+            if (card.kind !== "output") continue;
+            for (const [parent, signature] of Object.entries(card.dependencies ?? {})) {
+                const source = cards.get(parent);
+                if (!source || (source.signature !== signature && signatureOf(source, true) !== signature)) {
+                    stale.add(card.id);
+                }
+                if (!dependents.has(parent)) dependents.set(parent, []);
+                dependents.get(parent).push(card.id);
+            }
         }
+        for (const id of stale) {
+            for (const child of dependents.get(id) ?? []) stale.add(child);
+        }
+        return stale;
     }
-    for (const id of stale) {
-        for (const child of dependents.get(id) ?? []) stale.add(child);
-    }
+
+    const stale = staleCards();
 
     function id() {
         return "harness-" + Array.from(crypto.getRandomValues(new Uint32Array(4)), value => value.toString(16).padStart(8, "0")).join("");
@@ -110,6 +131,37 @@
             customData: { myDrawHarness: { ...card, label } },
             label: { text: label, fontFamily: card.kind === "anchor" ? 5 : 6, fontSize: 17, strokeColor: "#20364a" }
         };
+    }
+
+    function updateCard(patch, card, badge, labelOverride) {
+        const element = byID.get(card.id);
+        const label = labelOf(element);
+        const skeleton = makeCard(card, element.x, element.y, element.width, element.height);
+        const content = labelOverride ?? skeleton.label.text;
+        const text = badge ? stalePrefix + content : content;
+        const [rendered] = label ? helper.createElements([{
+            ...label, text, originalText: text, width: label.width, height: undefined
+        }], { regenerateIds: false }) : [];
+        if (rendered) {
+            patch.set(label.id, { text: rendered.text, originalText: rendered.originalText, height: rendered.height });
+        }
+        const { signature, stale, ...savedCard } = card;
+        patch.set(card.id, {
+            customData: { ...element.customData, myDrawHarness: { ...savedCard, label: text, badge } }
+        });
+        cards.set(card.id, { ...card, badge, signature: signatureOf(card) });
+    }
+
+    function updateStaleBadges(patch) {
+        const next = staleCards();
+        for (const card of cards.values()) {
+            if (card.kind === "output" && Boolean(card.badge) !== next.has(card.id)) {
+                const label = labelOf(byID.get(card.id));
+                const text = label ? textOf(label) : card.body;
+                const content = card.badge && text.startsWith(stalePrefix) ? text.slice(stalePrefix.length) : text;
+                updateCard(patch, card, next.has(card.id), content);
+            }
+        }
     }
 
     function wire(source, target, dashed = false) {
@@ -161,6 +213,23 @@
                     start: element.startBinding?.elementId, end: element.endBinding?.elementId
                 }))
             };
+        }
+
+        case "syncSources": {
+            const patch = new Map();
+            for (const update of input) {
+                const card = cards.get(update.id);
+                if (!card?.sourcePath || card.signature !== update.expectedSignature) continue;
+                updateCard(patch, {
+                    ...card, attachment: update.attachment, preview: update.preview,
+                    sourceUnavailable: update.unavailable
+                }, false);
+            }
+            updateStaleBadges(patch);
+            if (!patch.size) return false;
+            helper.replaceAllElements(applyPatches(api.getSceneElementsIncludingDeleted(), patch),
+                { captureUpdate: "NEVER" });
+            return true;
         }
 
         case "snapshot": {
@@ -257,7 +326,14 @@
                     ...metadata(anchor), turns: input.anchor.turns
                 } } });
             }
-            if (!reviewOnly && input.rewrite) {
+            if (!reviewOnly && input.outputSignature) {
+                const target = cards.get(input.output.id);
+                if (target?.kind !== "output" || target.signature !== input.outputSignature) {
+                    throw new Error("The original output changed. Recompute it again.");
+                }
+                updateCard(patch, { ...target, ...input.output }, false);
+                updateStaleBadges(patch);
+            } else if (!reviewOnly && input.rewrite) {
                 const target = byID.get(input.rewrite.id);
                 if (target?.type !== "text" || target.containerId || textOf(target) !== input.rewrite.body) {
                     throw new Error("The original text changed. Generate a new proposal.");

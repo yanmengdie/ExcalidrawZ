@@ -39,6 +39,9 @@ enum FloatingInspectorMetrics {
 
 struct InspectorPresentationModifier: ViewModifier {
     @Environment(\.containerHorizontalSizeClass) private var containerHorizontalSizeClass
+#if os(macOS)
+    @Environment(\.managedObjectContext) private var context
+#endif
 
     @EnvironmentObject private var appPreference: AppPreference
     @EnvironmentObject private var layoutState: LayoutState
@@ -134,6 +137,17 @@ struct InspectorPresentationModifier: ViewModifier {
         // is the actual frame the user perceives as "the canvas", and bottom-
         // center should be the canvas's bottom-center, not the whole window's.
         .modifier(ExcalidrawLibraryImporter(items: $librariesToImport))
+#if os(macOS)
+        .task(id: fileState.currentActiveFile?.id) {
+            let changes = NotificationCenter.default.notifications(named: .harnessCSVDidChange)
+            await synchronizeWorkspaceCSV()
+            for await change in changes {
+                if let url = change.object as? URL {
+                    await synchronizeWorkspaceCSV(changed: url)
+                }
+            }
+        }
+#endif
 #if os(iOS)
         .modifier(
             ExcalidrawPresentationCoverModifier(
@@ -148,6 +162,35 @@ struct InspectorPresentationModifier: ViewModifier {
             layoutState.isInspectorPresented = false
         }
     }
+
+#if os(macOS)
+    @MainActor
+    private func synchronizeWorkspaceCSV(changed url: URL? = nil) async {
+        guard let document = fileState.currentActiveFile,
+              !fileState.currentActiveFileIsInTrash, lockedContentState.activeFileLockState != .locked else { return }
+        let drawing: URL
+        switch document {
+        case .localFile(let path), .temporaryFile(let path): drawing = path
+        default: return
+        }
+        guard let folder = try? LocalFolder.rootFolder(containing: drawing, in: context),
+              let root = folder.filePath else { return }
+        let workspace = HarnessAssets(drawing: drawing, root: URL(fileURLWithPath: root, isDirectory: true))
+        let changedPath = url.flatMap(workspace.liveCSVPath)
+        guard url == nil || changedPath != nil else { return }
+        do {
+            while fileState.excalidrawWebCoordinator == nil {
+                try await Task.sleep(for: .milliseconds(100))
+            }
+            guard let editor = fileState.excalidrawWebCoordinator,
+                  try await editor.documentSyncController.waitUntilFileIsLoaded(document.id, timeout: 30),
+                  !Task.isCancelled else { return }
+            try await HarnessCanvas(editor: editor, documentID: document.id).syncCSVs(in: workspace, changedPath: changedPath)
+        } catch {
+            // A file switch cancels work on the previous drawing.
+        }
+    }
+#endif
 
     /// Picks the view shown inside the inspector based on the active tab.
     ///

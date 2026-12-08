@@ -57,6 +57,7 @@ struct HarnessReview: Codable, Equatable {
     let before: HarnessSelection?
     let signatures: [String: String]
     let staleSources: [String]
+    var outputSignature: String? = nil
 }
 
 struct HarnessCard: Codable, Equatable, Identifiable {
@@ -67,8 +68,11 @@ struct HarnessCard: Codable, Equatable, Identifiable {
     var preview: String? = nil
     var fileType: String? = nil
     var attachment: HarnessAttachment? = nil
+    var sourcePath: String? = nil
+    var sourceUnavailable: Bool? = nil
     var excerptSource: HarnessAttachment? = nil
     var anchorID: String? = nil
+    var recipe: String? = nil
     var page: Int? = nil
     var pages: [HarnessPage]? = nil
     var pinned: Bool? = nil
@@ -179,6 +183,20 @@ struct HarnessCanvas {
 
     private static let bridge = Bundle.main.url(forResource: "MyDrawHarness", withExtension: "js")
         .flatMap { try? String(contentsOf: $0, encoding: .utf8) }
+
+    func syncCSVs(in workspace: HarnessAssets, changedPath: String? = nil) async throws {
+        let scene: HarnessScene = try await call("read", ["depth": 1])
+        let tracked = scene.cards.filter { card in
+            card.sourcePath.map { changedPath == nil || $0 == changedPath } ?? false
+        }
+        let updates = try await LocalFolder.withSecurityScopedAccessToContainingFolder(for: workspace.drawing) {
+            await Task.detached { workspace.updateCSVs(tracked) }.value
+        }
+        let changed: Bool = try await call("syncSources", updates)
+        if changed {
+            editor.documentSyncController.scheduleProgrammaticMutationCommit(reason: "canvasHarnessSourceSync")
+        }
+    }
 
     func call<Input: Encodable, Output: Decodable>(
         _ action: String, _ input: Input, mutates: Bool = false
