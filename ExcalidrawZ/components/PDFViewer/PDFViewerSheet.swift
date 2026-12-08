@@ -10,33 +10,69 @@ import ChocofordUI
 import PDFKit
 
 
+struct PDFExcerptSelection {
+    let text: String
+    let page: Int
+}
+
 struct PDFViewerSheet: View {
     let pdfData: Data?
     let fileId: String
     let title: String?
+    let onExcerpt: ((PDFExcerptSelection) async throws -> Void)?
 
     @Environment(\.dismiss) private var dismiss
     @State private var pdfDocument: PDFDocument?
     @State private var currentPage: Int = 0
     @State private var totalPages: Int = 0
+#if os(macOS)
+    @State private var excerpt: PDFExcerptSelection?
+    @State private var isSavingExcerpt = false
+    @State private var excerptError: String?
+#endif
 
-    init(pdfData: Data?, fileId: String, initialPage: Int = 0, title: String? = nil) {
+    init(pdfData: Data?, fileId: String, initialPage: Int = 0, title: String? = nil,
+         onExcerpt: ((PDFExcerptSelection) async throws -> Void)? = nil) {
         self.pdfData = pdfData
         self.fileId = fileId
         self.title = title
+        self.onExcerpt = onExcerpt
         _currentPage = State(initialValue: initialPage)
     }
 
     var body: some View {
         navigationView {
             VStack(spacing: 0) {
-                // PDF Content
+#if os(macOS)
+                if let title, onExcerpt != nil {
+                    HStack {
+                        Text(title).font(.headline).lineLimit(1)
+                        Spacer()
+                        Button {
+                            dismiss()
+                        } label: {
+                            Label(.localizable(.generalButtonClose), systemSymbol: .xmark)
+                        }
+                        .disabled(isSavingExcerpt)
+                    }
+                    .padding(12)
+                    Divider()
+                }
+#endif
                 if pdfData == nil {
                     ProgressView()
                         .frame(maxWidth: .infinity, maxHeight: .infinity)
                 } else if let pdfDocument = pdfDocument {
+#if os(macOS)
+                    PDFViewRepresentable(document: pdfDocument, currentPage: $currentPage,
+                        onSelectionChange: onExcerpt == nil ? nil : { selection in
+                            excerpt = selection
+                            excerptError = nil
+                        })
+#else
                     PDFViewRepresentable(document: pdfDocument, currentPage: $currentPage)
                         .ignoresSafeArea()
+#endif
                 } else {
                     if #available(iOS 18.0, macOS 15.0, *) {
                         ContentUnavailableView(
@@ -58,17 +94,44 @@ struct PDFViewerSheet: View {
                 }
                 
 #if os(macOS)
-                pageControls()
+                if let excerptError {
+                    Text(excerptError).foregroundStyle(.red).padding(.horizontal, 12)
+                }
+                HStack {
+                    pageControls()
+                    if let onExcerpt {
+                        Spacer()
+                        Button("Send selection to canvas") {
+                            guard let excerpt else { return }
+                            isSavingExcerpt = true
+                            Task { @MainActor in
+                                defer { isSavingExcerpt = false }
+                                do {
+                                    try await onExcerpt(excerpt)
+                                    dismiss()
+                                } catch {
+                                    excerptError = error.localizedDescription
+                                }
+                            }
+                        }
+                        .buttonStyle(.borderedProminent)
+                        .disabled(excerpt?.page != currentPage + 1)
+                    }
+                }
+                .padding(12)
+                .disabled(isSavingExcerpt)
 #endif
             }
             .toolbar {
-                ToolbarItem(placement: .navigation) {
-                    ToolbarCloseButton()
-                }
-                
-                ToolbarItem(placement: .principal) {
-                    (title.map { Text($0) } ?? Text(localizable: .pdfViewerSheetTitle))
-                        .font(.headline)
+                if onExcerpt == nil {
+                    ToolbarItem(placement: .navigation) {
+                        ToolbarCloseButton()
+                    }
+
+                    ToolbarItem(placement: .principal) {
+                        (title.map { Text($0) } ?? Text(localizable: .pdfViewerSheetTitle))
+                            .font(.headline)
+                    }
                 }
 #if os(iOS)
                 ToolbarItemGroup(placement: .bottomBar) {
@@ -160,6 +223,13 @@ struct PDFViewerSheet: View {
 struct PDFViewRepresentable: NSViewRepresentable {
     let document: PDFDocument
     @Binding var currentPage: Int
+    var onSelectionChange: ((PDFExcerptSelection?) -> Void)? = nil
+
+    final class Coordinator {
+        var observers: [NSObjectProtocol] = []
+    }
+
+    func makeCoordinator() -> Coordinator { Coordinator() }
 
     func makeNSView(context: Context) -> PDFView {
         let pdfView = PDFView()
@@ -171,21 +241,40 @@ struct PDFViewRepresentable: NSViewRepresentable {
             pdfView.go(to: page)
         }
 
-        // Add page change notification
-        NotificationCenter.default.addObserver(
-            forName: .PDFViewPageChanged,
-            object: pdfView,
-            queue: .main
+        let center = NotificationCenter.default
+        context.coordinator.observers.append(center.addObserver(
+            forName: .PDFViewPageChanged, object: pdfView, queue: .main
         ) { [weak pdfView] _ in
-            guard let pdfView = pdfView,
-                  let currentPDFPage = pdfView.currentPage else { return }
-            let index = document.index(for: currentPDFPage)
+            guard let pdfView, let page = pdfView.currentPage,
+                  let document = pdfView.document else { return }
+            let index = document.index(for: page)
             if index != currentPage {
                 currentPage = index
             }
+        })
+        if let onSelectionChange {
+            context.coordinator.observers.append(center.addObserver(
+                forName: .PDFViewSelectionChanged, object: pdfView, queue: .main
+            ) { [weak pdfView] _ in
+                guard let pdfView, let selection = pdfView.currentSelection,
+                      selection.pages.count == 1, let page = selection.pages.first,
+                      let document = pdfView.document,
+                      let text = selection.string?.trimmingCharacters(in: .whitespacesAndNewlines),
+                      !text.isEmpty else {
+                    onSelectionChange(nil)
+                    return
+                }
+                onSelectionChange(PDFExcerptSelection(text: text, page: document.index(for: page) + 1))
+            })
         }
 
         return pdfView
+    }
+
+    static func dismantleNSView(_ nsView: PDFView, coordinator: Coordinator) {
+        for observer in coordinator.observers {
+            NotificationCenter.default.removeObserver(observer)
+        }
     }
 
     func updateNSView(_ nsView: PDFView, context: Context) {

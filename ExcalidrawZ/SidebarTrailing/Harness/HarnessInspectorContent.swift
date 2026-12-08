@@ -24,6 +24,7 @@ struct HarnessInspectorContent: View {
     private struct PDFPreview: Identifiable {
         let citation: HarnessPDFCitation
         let data: Data
+        let drawing: URL
         var id: HarnessPDFCitation { citation }
     }
 
@@ -131,8 +132,17 @@ struct HarnessInspectorContent: View {
         .sheet(item: $pdfPreview) { preview in
             let citation = preview.citation
             PDFViewerSheet(pdfData: preview.data, fileId: citation.attachment.path,
-                           initialPage: citation.page - 1, title: citation.attachment.fileName)
-                .frame(minWidth: 580, minHeight: 620)
+                           initialPage: citation.page - 1, title: citation.attachment.fileName) { selection in
+                guard let canvas, drawingURL == preview.drawing else {
+                    throw HarnessError.message("Reopen the drawing before sending an excerpt to the canvas.")
+                }
+                model.isBusy = true
+                defer { model.isBusy = false }
+                try await model.addExcerpt(selection.text, title: citation.attachment.fileName,
+                                           source: citation.attachment, page: selection.page, canvas: canvas)
+                model.showMaterials = false
+            }
+            .frame(minWidth: 580, minHeight: 620)
         }
         .task(id: isPresented) {
             guard isPresented else { return }
@@ -387,6 +397,10 @@ struct HarnessInspectorContent: View {
             .onChange(of: model.pageNumber) { _, page in
                 model.quote = pages.first(where: { $0.number == page })?.text ?? ""
             }
+            if let source = card.attachment, source.isPDF {
+                Button("Read PDF") { openCitation(HarnessPDFCitation(attachment: source, page: model.pageNumber)) }
+                    .disabled(model.isBusy)
+            }
             Text("Keep the passage you want to cite.")
                 .font(.caption)
                 .foregroundStyle(.secondary)
@@ -543,7 +557,7 @@ struct HarnessInspectorContent: View {
                 }.value
             }
             guard drawingURL == workspace.drawing else { return }
-            pdfPreview = PDFPreview(citation: citation, data: data)
+            pdfPreview = PDFPreview(citation: citation, data: data, drawing: workspace.drawing)
         }
     }
 

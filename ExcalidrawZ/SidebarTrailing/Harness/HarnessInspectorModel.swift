@@ -137,12 +137,21 @@ final class HarnessInspectorModel: ObservableObject {
         guard !excerpt.isEmpty, page.text.contains(excerpt) else {
             throw HarnessError.message("Keep a verbatim passage from the current page.")
         }
-        let card = HarnessCard(kind: .excerpt, title: material.title, body: excerpt,
-                               preview: HarnessCard.excerptPreview(excerpt, limit: 100),
-                               fileType: "PDF", excerptSource: material.attachment, page: pageNumber)
-        let _: [String] = try await canvas.call("materials", ["cards": [card]], mutates: true)
+        try await addExcerpt(excerpt, title: material.title, source: material.attachment,
+                             page: page.number, canvas: canvas)
+    }
+
+    func addExcerpt(_ text: String, title: String, source: HarnessAttachment?,
+                    page: Int, canvas: HarnessCanvas) async throws {
+        let card = HarnessCard(kind: .excerpt, title: title, body: text,
+                               preview: HarnessCard.excerptPreview(text, limit: 100),
+                               fileType: "PDF", excerptSource: source, page: page)
+        let ids: [String] = try await canvas.call("materials", ["cards": [card]], mutates: true)
+        if let id = ids.first {
+            let _: Bool = try await canvas.call("select", ["id": id])
+        }
         try await refresh(canvas)
-        status = "Added an excerpt from p.\(pageNumber)."
+        status = "Added an excerpt from p.\(page)."
     }
 
     func addSample(canvas: HarnessCanvas) async throws {
@@ -230,8 +239,15 @@ final class HarnessInspectorModel: ObservableObject {
             throw HarnessError.message("Choose fewer or smaller images for this draft.")
         }
         let drawingJSON = String(decoding: try JSONEncoder().encode(drawing), as: UTF8.self)
-        let materials = resolved.map { "## \($0.card.sourceName)\n\($0.image == nil ? $0.card.contextText : "[Attached image]")" }
-            .joined(separator: "\n\n")
+        let materials = resolved.map { item in
+            let heading: String
+            if let source = item.card.excerptSource, let page = item.card.page {
+                heading = "[\(source.fileName) p.\(page)]"
+            } else {
+                heading = item.card.sourceName
+            }
+            return "## \(heading)\n\(item.image == nil ? item.card.contextText : "[Attached image]")"
+        }.joined(separator: "\n\n")
         guard materials.utf8.count <= 140_000 else {
             throw HarnessError.message("This request contains too much source text. Exclude a source or use a shorter PDF excerpt.")
         }
